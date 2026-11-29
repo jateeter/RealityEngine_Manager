@@ -31,8 +31,9 @@ each runtime repo's `docs/openapi/`. Requires Python 3 + `pyyaml`.
 
 | Source | Role |
 |---|---|
-| `RealityEngine_CPP/SURFACE_SPEC.md` | Canonical route authority |
+| `RealityEngine_CI/SURFACE_SPEC.md` | Canonical route authority |
 | `RealityEngine_CI/scripts/openapi/overlays/{cpp,lsp,scala}.yaml` | Runtime overlays |
+| `RealityEngine_CI/scripts/openapi/operations.yaml` | Runtime-neutral operation typing (K-lines, ISRE composition, snapshots, the instance clock) |
 | `RealityEngine_CI/scripts/openapi/generate.py` | Generator |
 
 ## Quick view
