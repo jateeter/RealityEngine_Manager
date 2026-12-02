@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import type { AxiosInstance, AxiosRequestConfig } from 'axios';
 
 import { loadRegistry } from '../integrations/Registry.js';
-import { OllamaAdapter, ollamaSupportsStructuredOutput } from '../integrations/adapters/OllamaAdapter.js';
+import { OllamaAdapter, ollamaSupportsStructuredOutput, DEFAULT_OLLAMA_MODEL } from '../integrations/adapters/OllamaAdapter.js';
 import type { DispatchRecord } from '../dispatch/types.js';
 import type { TriggerEnvelope } from '../triggers/types.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
@@ -156,6 +156,12 @@ describe('OllamaAdapter — native /api/chat', () => {
       await adapter.dispatch(envelope, dispatchRecord);
       return calls[0]!.body as any;
     };
+
+    it('asks for the universe model when the entry names none (#309)', async () => {
+      const body = await dispatchWith(undefined as unknown as string);
+      expect(DEFAULT_OLLAMA_MODEL).toBe('nemotron-3-nano:4b-mlx');
+      expect(body.model).toBe(DEFAULT_OLLAMA_MODEL);
+    });
 
     it('knows which models refuse format', () => {
       expect(ollamaSupportsStructuredOutput('nemotron-3-nano:4b')).toBe(false);

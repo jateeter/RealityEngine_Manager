@@ -35,7 +35,7 @@ import { clearSemanticAudit, recentPerceptionEvents, recordPerceptionEvent, sema
 import type { DispatchRecordPatch } from './dispatch/types.js';
 import { AdapterPipeline } from './integrations/AdapterPipeline.js';
 import { AcpAdapter, acpConfigFromRegistry } from './integrations/adapters/AcpAdapter.js';
-import { OllamaAdapter } from './integrations/adapters/OllamaAdapter.js';
+import { OllamaAdapter, DEFAULT_OLLAMA_MODEL } from './integrations/adapters/OllamaAdapter.js';
 import { OpenAIAdapter } from './integrations/adapters/OpenAIAdapter.js';
 import type { IntegrationEntry } from './integrations/types.js';
 import { applyExtract, applyNormalize } from './integrations/extractors.js';
@@ -142,7 +142,7 @@ const EXAMPLE_CK_REGISTRY_JSON = {
  * on this one), which made any cross-runtime comparison of provider output
  * meaningless before it started.
  */
-const DEFAULT_OLLAMA_MODEL = 'nemotron-3-nano:4b-mlx';
+// Defined once, beside the adapter that falls back to it (#309).
 
 // Declares how each contended universal-vector position resolves. Loaded before
 // any source is assembled so the first vector already arbitrates rather than
