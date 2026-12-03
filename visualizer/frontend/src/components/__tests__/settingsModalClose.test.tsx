@@ -65,6 +65,10 @@ vi.mock('../../store', () => ({
       showCorpusChip: true,
     },
     updateSettings: vi.fn(),
+    // The Machines section (#390).
+    activeEngineId: null,
+    machineSelections: {},
+    setMachineSelection: vi.fn(),
   }),
 }));
 

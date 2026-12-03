@@ -183,6 +183,11 @@ const RealityEnginePanelView: React.FC = () => {
   const seqTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Load machines ────────────────────────────────────────────────────────
+  // The machines in view (#390): reloaded when the selection, the machine set
+  // or the engine changes.
+  const machinesVersion = useVisualizerStore(s => s.machinesVersion);
+  const [engineSwitches, setEngineSwitches] = useState(0);
+  useOnEngineSwitch(() => setEngineSwitches(n => n + 1));
   useEffect(() => {
     const load = async () => {
       setIsLoading(true);
@@ -196,7 +201,7 @@ const RealityEnginePanelView: React.FC = () => {
       }
     };
     load();
-  }, [setMachines]);
+  }, [setMachines, machinesVersion, engineSwitches]);
 
   // ── Build domain → machine → CES tree ───────────────────────────────────
   const tree: DomainNode[] = useMemo(() => {

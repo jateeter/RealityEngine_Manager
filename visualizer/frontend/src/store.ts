@@ -6,6 +6,8 @@ import { DOMAIN_ORDER } from './components/machineDomains';
 import type { FilterNodeType } from './components/graphFilters';
 import { ALL_FILTER_NODE_TYPES } from './components/graphFilters';
 import type { ThemeId } from './styles/themes/index';
+import type { MachineSelections, SelectedMachine } from './machineSelection';
+import { loadSelections, saveSelections, selectedIds, NO_ENGINE } from './machineSelection';
 
 // ── Visualizer settings ───────────────────────────────────────────────────────
 
@@ -80,6 +82,14 @@ interface VisualizerState {
 
   graphFilters: GraphFilterState;
 
+  // The active engine instance (EngineSwitcher), and the machines the
+  // visualizations view per instance (Visualizer Settings, #390). Empty means
+  // every machine. See machineSelection.ts.
+  activeEngineId: string | null;
+  machineSelections: MachineSelections;
+  setActiveEngineId: (id: string | null) => void;
+  setMachineSelection: (machines: SelectedMachine[]) => void;
+
   setCurrentView: (view: 'selection' | 'perceptual-engine' | 'klines') => void;
   setMachines: (machines: Machine[]) => void;
   notifyMachinesChanged: () => void;
@@ -113,6 +123,19 @@ export const useVisualizerStore = create<VisualizerState>((set, get) => ({
   selectedDomains: [...DOMAIN_ORDER],
   graphFilters: { ...DEFAULT_GRAPH_FILTERS },
   settings: { ...DEFAULT_SETTINGS },
+  activeEngineId: null,
+  machineSelections: loadSelections(),
+
+  setActiveEngineId: (id) => set(state => (
+    state.activeEngineId === id ? {} : { activeEngineId: id }
+  )),
+  // A change narrows every view: they refetch on machinesVersion (#307).
+  setMachineSelection: (machines) => set(state => {
+    const key = state.activeEngineId ?? NO_ENGINE;
+    const machineSelections = { ...state.machineSelections, [key]: machines };
+    saveSelections(machineSelections);
+    return { machineSelections, machinesVersion: state.machinesVersion + 1 };
+  }),
 
   updateSettings: (patch) => set(state => ({
     settings: { ...state.settings, ...patch },
@@ -189,3 +212,13 @@ export const useVisualizerStore = create<VisualizerState>((set, get) => ({
 
   resetGraphFilters: () => set({ graphFilters: { ...DEFAULT_GRAPH_FILTERS } }),
 }));
+
+/**
+ * The machine ids the visualizations view for the active engine, or null for
+ * every machine (#390). Read at fetch time by each view, which refetches on
+ * machinesVersion; setMachineSelection bumps it.
+ */
+export function currentMachineSelection(): Set<string> | null {
+  const { machineSelections, activeEngineId } = useVisualizerStore.getState();
+  return selectedIds(machineSelections, activeEngineId);
+}

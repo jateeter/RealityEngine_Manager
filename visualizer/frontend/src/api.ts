@@ -13,15 +13,41 @@ import {
   PEPushResult,
   PEMatchAlgorithm,
   PEBootstrapResult,
+  EngineInstance,
 } from './types';
+import { useVisualizerStore } from './store';
+import { filterMachines, selectedIds } from './machineSelection';
 
 const http = axios.create({ timeout: 10_000 });
 
 export const api = {
   // ── Machines (RE) ─────────────────────────────────────────────────────────
+  /**
+   * The machines the visualizations view: the active engine's machines,
+   * narrowed to the selection in Visualizer Settings (#390; every machine when
+   * nothing is selected). Every view reads machines through here.
+   */
   async getMachines(): Promise<Machine[]> {
+    const { activeEngineId, machineSelections } = useVisualizerStore.getState();
+    return filterMachines(await api.getAllMachines(), selectedIds(machineSelections, activeEngineId));
+  },
+
+  /** Every machine the active engine holds, whatever is selected. */
+  async getAllMachines(): Promise<Machine[]> {
     const response = await http.get('/api/machines');
     return response.data.machines;
+  },
+
+  // ── Engine instances (RealityEngine_CI#963 launch hook) ───────────────────
+  /** Start a follower (rust | go) in the running universe; CI builds and starts it. */
+  async addEngineInstance(runtime: string): Promise<EngineInstance> {
+    const response = await http.post('/api/engines/instances', { runtime }, { timeout: 15 * 60_000 });
+    return response.data.instance;
+  },
+
+  /** Stop a follower and remove it from the instance registry. */
+  async removeEngineInstance(id: string): Promise<void> {
+    await http.delete(`/api/engines/instances/${encodeURIComponent(id)}`, { timeout: 120_000 });
   },
 
   async getMachine(id: string): Promise<Machine> {

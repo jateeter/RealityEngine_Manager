@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { useVisualizerStore } from '../store';
+import { useVisualizerStore, currentMachineSelection } from '../store';
+import { filterGraph } from '../machineSelection';
+import { useOnEngineSwitch } from '../hooks/useOnEngineSwitch';
 import { useMachineSimulation, StepRecord, VisMachine } from '../hooks/useMachineSimulation';
 import { MachineGraphView } from '../components/MachineGraphView';
 import TobiasAISequencePulse from '../components/tobias/TobiasAISequencePulse';
@@ -331,12 +333,19 @@ const TobiasView: React.FC = () => {
   // Fetching from /api/machine-graph gives us full metadata including `category`,
   // so domain classification matches the Machine Interconnect view exactly.
   const [graphNodes, setGraphNodes] = useState<GraphNode[]>([]);
+  // Narrowed to the machines Visualizer Settings selects, and refetched when
+  // that selection or the engine changes (#390).
+  const machinesVersion = useVisualizerStore(s => s.machinesVersion);
+  const [engineSwitches, setEngineSwitches] = useState(0);
+  useOnEngineSwitch(() => setEngineSwitches(n => n + 1));
   useEffect(() => {
     fetch('/api/machine-graph')
       .then(r => r.json())
-      .then(data => { if (Array.isArray(data.nodes)) setGraphNodes(data.nodes); })
+      .then(data => {
+        if (Array.isArray(data.nodes)) setGraphNodes(filterGraph(data, currentMachineSelection()).nodes);
+      })
       .catch(() => {});
-  }, []);
+  }, [machinesVersion, engineSwitches]);
 
   // Map graphNodes → VisMachine shape for PerceptualSpaceBar (needs inputRegion).
   const graphAsMachines = useMemo((): VisMachine[] =>

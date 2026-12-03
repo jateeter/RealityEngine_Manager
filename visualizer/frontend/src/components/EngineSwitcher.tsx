@@ -2,12 +2,43 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { EngineInstance } from '../types';
 import { clockTitle, formatInstanceClocks, type InstanceClocks } from '../utils/instanceClock';
+import { useVisualizerStore } from '../store';
 
-const RUNTIME_COLOURS: Record<string, string> = {
+// Every runtime the instance registry can list (#390): the three voters and
+// the two followers RealityEngine_CI#963 publishes.
+export const RUNTIME_COLOURS: Record<string, string> = {
   scala: '#dc4f2b',
   cpp:   '#5b8dd9',
   lsp:   '#7ab648',
+  rust:  '#b7410e',
+  go:    '#00add8',
 };
+
+/** A follower never votes (QUORUM_CONTRACT.md section 1); its row says so. */
+export function isFollower(inst: Pick<EngineInstance, 'role'>): boolean {
+  return inst.role === 'follower';
+}
+
+/** Only a running instance can be made active. */
+export function isSelectable(inst: Pick<EngineInstance, 'status'>): boolean {
+  return (inst.status ?? 'running') === 'running';
+}
+
+function roleBadge(inst: EngineInstance) {
+  const follower = isFollower(inst);
+  return (
+    <span data-testid={`engine-role-${inst.id}`} title={follower
+      ? 'Conformance follower: held against the voters, never a vote'
+      : 'Voter: one of the three that form the 3-of-3 quorum'}
+      style={{
+        fontSize: '0.6rem', padding: '0 4px', borderRadius: 3, marginLeft: 2,
+        border: `1px solid ${follower ? '#c9a227' : 'rgba(255,255,255,0.25)'}`,
+        color: follower ? '#c9a227' : '#aab',
+      }}>
+      {follower ? 'follower' : 'voter'}
+    </span>
+  );
+}
 
 function runtimeBadge(runtime: string) {
   const bg = RUNTIME_COLOURS[runtime] ?? '#888';
@@ -94,19 +125,25 @@ export function EngineSwitcher({ onSwitch }: Props) {
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const setActiveEngineId = useVisualizerStore(s => s.setActiveEngineId);
 
   const refresh = async () => {
     try {
       const reg = await api.getEngines();
       setInstances(reg.instances);
       setActiveId(reg.activeId);
+      // The machine selection is kept per instance (#390).
+      setActiveEngineId(reg.activeId ?? null);
     } catch { /* backend offline */ }
   };
 
   useEffect(() => {
     void refresh();
     const t = setInterval(refresh, 10_000);
-    return () => clearInterval(t);
+    // An instance added or stopped from Visualizer Settings shows at once (#390).
+    const onChanged = () => { void refresh(); };
+    window.addEventListener('re:engines-changed', onChanged);
+    return () => { clearInterval(t); window.removeEventListener('re:engines-changed', onChanged); };
   }, []);
 
   useEffect(() => {
@@ -135,12 +172,16 @@ export function EngineSwitcher({ onSwitch }: Props) {
     // It is the common case, not an edge one: the active instance is listed,
     // and on a single-instance universe it is the only thing to click.
     if (inst.id === activeId) { setOpen(false); return; }
+    // Listed, never chosen: an instance that is not running (#390).
+    if (!isSelectable(inst)) return;
 
     setSwitching(true);
     setOpen(false);
     try {
       await api.setActiveEngine(inst.id);
       setActiveId(inst.id);
+      // Before the event: views refetch on it and read the new engine's selection.
+      setActiveEngineId(inst.id);
       window.dispatchEvent(new CustomEvent('re:engine-switched', { detail: { id: inst.id } }));
       onSwitch?.(inst);
     } catch (e) {
@@ -191,15 +232,20 @@ export function EngineSwitcher({ onSwitch }: Props) {
           </div>
           {instances.map(inst => {
             const isActive = inst.id === activeId;
+            const selectable = isSelectable(inst);
             return (
               <button
                 key={inst.id}
+                data-testid={`engine-row-${inst.id}`}
                 onClick={() => { void handleSelect(inst); }}
+                disabled={!selectable && !isActive}
+                title={selectable ? undefined : `${inst.id} is ${inst.status}; only a running instance can be made active`}
                 style={{
                   display: 'flex', alignItems: 'flex-start', width: '100%',
                   background: isActive ? 'rgba(255,255,255,0.07)' : 'transparent',
                   border: 'none', color: '#fff', padding: '8px 12px',
-                  cursor: isActive ? 'default' : 'pointer', textAlign: 'left',
+                  opacity: selectable ? 1 : 0.55,
+                  cursor: isActive ? 'default' : selectable ? 'pointer' : 'not-allowed', textAlign: 'left',
                   flexDirection: 'column', gap: 2,
                   borderBottom: '1px solid rgba(255,255,255,0.05)',
                 }}
@@ -210,6 +256,11 @@ export function EngineSwitcher({ onSwitch }: Props) {
                     {inst.id}
                   </span>
                   {runtimeBadge(inst.runtime)}
+                  {roleBadge(inst)}
+                  <span data-testid={`engine-status-${inst.id}`}
+                    style={{ fontSize: '0.62rem', color: selectable ? '#8a8' : '#f0a04b' }}>
+                    {inst.status ?? 'running'}
+                  </span>
                   {isActive && (
                     <span style={{ fontSize: '0.65rem', color: '#4caf50', marginLeft: 'auto' }}>
                       active

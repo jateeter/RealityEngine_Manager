@@ -6,6 +6,8 @@ import { useVisualizerStore } from '../store';
 import { THEMES } from '../styles/themes/index';
 import type { ThemeId } from '../styles/themes/index';
 import './SettingsModal.css';
+import { EngineInstancesSection } from './EngineInstancesSection';
+import { MachineSelectSection } from './MachineSelectSection';
 
 interface Props {
   open: boolean;
@@ -313,6 +315,10 @@ export function SettingsModal({ open, onClose, triggerRef }: Props) {
               />
             </div>
           </section>
+
+          {/* ── Engine instances and Machines (#390) ───────────────── */}
+          <EngineInstancesSection open={open} />
+          <MachineSelectSection open={open} />
 
         </div>
 
