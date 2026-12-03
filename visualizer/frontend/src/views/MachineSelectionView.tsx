@@ -157,7 +157,12 @@ const MachineSelectionView: React.FC = () => {
   } | null>(null);
   const domainTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ── Load machines on mount ────────────────────────────────────────────────
+  // ── Load machines ─────────────────────────────────────────────────────────
+  // The machines in view (#390): reloaded when the selection, the machine set
+  // or the engine changes.
+  const machinesVersion = useVisualizerStore(s => s.machinesVersion);
+  const [engineSwitches, setEngineSwitches] = useState(0);
+  useOnEngineSwitch(() => setEngineSwitches(n => n + 1));
   useEffect(() => {
     const loadMachines = async () => {
       setIsLoading(true);
@@ -171,7 +176,7 @@ const MachineSelectionView: React.FC = () => {
       }
     };
     loadMachines();
-  }, [setMachines]);
+  }, [setMachines, machinesVersion, engineSwitches]);
 
   // ── Build the Domain → Machine → CES tree ────────────────────────────────
   const tree: DomainNode[] = useMemo(() => {

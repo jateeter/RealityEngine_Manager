@@ -19,6 +19,7 @@ import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
+import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
 const PORT = parseInt(process.env.VIZ_PORT || '3001', 10);
 const auditConfig = loadAuditConfig('visualizer-backend');
@@ -514,6 +515,7 @@ app.get('/api/engines', (_req: Request, res: Response) => {
     re_url:  i.re_url,
     pe_url:  i.pe_url,
     status:  i.status,
+    role:    (i as { role?: string }).role ?? null,
     active:  i.id === activeEngineId,
   }));
   res.json({ engines, count: engines.length, activeId: activeEngineId, instances: engineInstances });
@@ -532,6 +534,54 @@ app.post('/api/engines/active', (req: Request, res: Response) => {
   connectToREStream();
   console.log(`[engines] active instance switched to: ${id} (${inst.re_url})`);
   res.json({ activeId: activeEngineId, re_url: inst.re_url, pe_url: inst.pe_url });
+});
+
+// ── Engine instances: add or stop a follower (#390, RealityEngine_CI#963) ────
+// CI's launch hook builds, starts and registers the instance; Manager only
+// asks, then waits for it on the instance registry. Followers only (rust, go).
+const engineLaunch = launchConfig();
+
+/** Poll the instance registry until `id` is (or is no longer) listed, up to ~10 s. */
+async function awaitRegistered(id: string, listed: boolean): Promise<boolean> {
+  for (let n = 0; n < 20; n++) {
+    await syncRegistry();
+    if (engineInstances.some(i => i.id === id) === listed) return true;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return false;
+}
+
+app.post('/api/engines/instances', async (req: Request, res: Response) => {
+  const { runtime } = (req.body ?? {}) as { runtime?: unknown };
+  if (!isLoadableRuntime(runtime)) {
+    res.status(400).json({ error: `runtime must be one of ${LOADABLE_RUNTIMES.join(', ')}; the voters start with their universe` });
+    return;
+  }
+  const result = await addInstance(engineLaunch, runtime);
+  if (!result.ok || !result.instance) {
+    res.status(502).json({ error: result.error ?? 'the launch hook did not start the instance' });
+    return;
+  }
+  const id = String(result.instance.id);
+  const seen = await awaitRegistered(id, true);
+  console.log(`[engines] ${id} added through CI's launch hook${seen ? '' : ' (not yet in the instance registry)'}`);
+  res.status(201).json({ instance: result.instance, message: result.message, registered: seen });
+});
+
+app.delete('/api/engines/instances/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+  if (!isFollowerId(id)) {
+    res.status(400).json({ error: 'only a follower (rust-N, go-N) can be stopped here; the voters stop with their universe' });
+    return;
+  }
+  const result = await removeInstance(engineLaunch, id);
+  if (!result.ok) {
+    res.status(502).json({ error: result.error ?? 'the launch hook did not stop the instance' });
+    return;
+  }
+  await awaitRegistered(id, false);
+  console.log(`[engines] ${id} stopped through CI's launch hook`);
+  res.json({ message: result.message });
 });
 
 // ── RE status & runtime routes (proxied from RE surface) ─────────────────────

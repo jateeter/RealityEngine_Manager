@@ -325,7 +325,7 @@ export interface PEIntegrationsStatus {
 
 export interface EngineInstance {
   id: string;
-  runtime: 'scala' | 'cpp' | 'lsp' | string;
+  runtime: 'scala' | 'cpp' | 'lsp' | 'rust' | 'go' | string;
   re_url: string;
   pe_url: string;
   re_port: number;
@@ -334,6 +334,8 @@ export interface EngineInstance {
   pid_pe: number | null;
   started_at: string;
   status: 'running' | 'stopped' | string;
+  /** `follower` for a conformance follower (Rust, Go): it never votes (QUORUM_CONTRACT.md section 1). */
+  role?: 'follower' | string;
 }
 
 export interface EngineRegistry {

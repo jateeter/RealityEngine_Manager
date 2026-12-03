@@ -7,7 +7,8 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as d3 from 'd3';
-import { useVisualizerStore } from '../store';
+import { useVisualizerStore, currentMachineSelection } from '../store';
+import { filterGraph } from '../machineSelection';
 import {
   classifyMachine, DOMAINS, DOMAIN_ORDER, DomainId,
   getNodeRole, NodeRole, OPENCLAW_PS_REGION,
@@ -361,7 +362,8 @@ export const MachineGraphView: React.FC = () => {
       }
       const result = await response.json();
       if (Array.isArray(result.nodes)) {
-        setGraphData(result as MachineGraphData);
+        // Narrowed to the machines Visualizer Settings selects (#390).
+        setGraphData(filterGraph(result as MachineGraphData, currentMachineSelection()));
         setError(null);
       } else {
         setError(result.error || 'Failed to load machine graph');

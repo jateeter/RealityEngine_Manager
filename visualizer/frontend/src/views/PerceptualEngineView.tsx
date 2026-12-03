@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { api } from '../api';
+import { useVisualizerStore } from '../store';
+import { useOnEngineSwitch } from '../hooks/useOnEngineSwitch';
 import type {
   PESource, PESimulatedSource, PESensorSource, PETestSource,
   PEFullState, PEPushLogEntry, PEMatchAlgorithm, PEBootstrapResult,
@@ -686,8 +688,16 @@ export const PerceptualEngineView: React.FC = () => {
       setAutoIntervalMs(s.auto.intervalMs ?? 1000);
     }).catch(e => setError(`Could not connect to PE: ${e.message}`));
 
-    api.getMachines().then(setMachines).catch(() => {});
   }, []);
+
+  // The machines in view (#390): reloaded when the selection, the machine set
+  // or the engine changes.
+  const machinesVersion = useVisualizerStore(s => s.machinesVersion);
+  const [engineSwitches, setEngineSwitches] = useState(0);
+  useOnEngineSwitch(() => setEngineSwitches(n => n + 1));
+  useEffect(() => {
+    api.getMachines().then(setMachines).catch(() => {});
+  }, [machinesVersion, engineSwitches]);
 
   // ── Polling ──────────────────────────────────────────────────────────────
   useEffect(() => {
