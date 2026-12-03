@@ -63,6 +63,14 @@ export interface OllamaIntegrationCfg extends IntegrationEntry {
  * all engines must send or omit `format` identically for a model
  * (RealityEngine_CI docs/OLLAMA_INTEGRATION.md, "Structured output").
  */
+/**
+ * The universe model, the canonical built-in Ollama default every runtime
+ * shares (RealityEngine_CI#697, docs/OLLAMA_INTEGRATION.md § "Model default
+ * and precedence"). One definition: server.ts imports it, and the adapter
+ * falls back to it when an integration entry names no model (#309).
+ */
+export const DEFAULT_OLLAMA_MODEL = 'nemotron-3-nano:4b-mlx';
+
 export const OLLAMA_NO_STRUCTURED_OUTPUT_MODELS: readonly string[] = ['nemotron-3-nano'];
 
 export function ollamaSupportsStructuredOutput(model: string): boolean {
@@ -144,7 +152,7 @@ export class OllamaAdapter implements ProviderAdapter {
     };
 
     const baseUrl = (this.cfg.baseUrl ?? 'http://localhost:11434').replace(/\/$/, '');
-    const model = this.cfg.model ?? 'llama3.1:latest';
+    const model = this.cfg.model ?? DEFAULT_OLLAMA_MODEL;
     const apiMode: OllamaApiMode = this.cfg.apiMode ?? 'native';
     const supportsStructured = ollamaSupportsStructuredOutput(model);
     const sendFormat = this.cfg.formatJson ?? supportsStructured;
