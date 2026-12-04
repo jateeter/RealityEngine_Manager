@@ -18,6 +18,7 @@ import { analyzeCompositions, analyzeKlines, sideBySide, type KlineAnalysis } fr
 import { archiveOne, archiveRoot, archivedRecords, readCatalog, type Kind } from './archive.js';
 import { instanceStatus, paged, roleOf, setCapture, setKnob, validKnob, PE_KNOBS, RE_KNOBS, type Http, type Instance, type Knob } from './panel.js';
 import { Scheduler, stateFile, type Deps } from './scheduler.js';
+import { setStarter, starterStatus, validStarter, type StarterRole } from './frameStarter.js';
 
 const keep = { validateStatus: () => true, timeout: 30_000 };
 
@@ -75,6 +76,24 @@ export function mountKlinePanel(app: Express, instances: () => Instance[], http:
     }
     return out;
   };
+
+  // Visualizer Settings › Agentic workflow (RealityEngine_CI#972):
+  //   GET /api/frame-starter        every instance's PE starter
+  //   PUT /api/frame-starter/:id    {frameStarter, frameOracle?}, read back
+  app.get('/api/frame-starter', async (_req: Request, res: Response) => {
+    res.json({ instances: await Promise.all(instances().map(i => starterStatus(http, i))) });
+  });
+  app.put('/api/frame-starter/:id', async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const inst = find(id);
+    if (!inst) return res.status(404).json({ error: `instance ${id} is not in the instance registry` });
+    const { frameStarter, frameOracle = null } = req.body ?? {};
+    const invalid = validStarter(frameStarter, frameOracle, instances(), inst.id);
+    if (invalid) return res.status(400).json({ error: invalid });
+    const { status, refused } = await setStarter(http, inst, frameStarter as StarterRole, frameOracle);
+    if (refused) return res.status(refused.status >= 400 ? refused.status : 502).json({ error: refused.error, status });
+    res.json(status);
+  });
 
   const deps: Deps = {
     instanceIds: () => instances().map(i => i.id),

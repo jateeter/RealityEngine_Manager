@@ -9,6 +9,7 @@ import {
   PEState,
   PEIntegrationsStatus,
   EngineRegistry,
+  FrameStarterStatus,
   PEFullState,
   PEPushResult,
   PEMatchAlgorithm,
@@ -103,6 +104,16 @@ export const api = {
   },
 
   // ── Multi-engine registry ─────────────────────────────────────────────────
+  // Visualizer Settings › Agentic workflow (RealityEngine_CI#972).
+  async getFrameStarters(): Promise<{ instances: FrameStarterStatus[] }> {
+    return (await http.get('/api/frame-starter')).data;
+  },
+
+  async setFrameStarter(id: string, frameStarter: string, frameOracle: string | null): Promise<FrameStarterStatus> {
+    const body = frameStarter === 'delegate' ? { frameStarter, frameOracle } : { frameStarter };
+    return (await http.put(`/api/frame-starter/${encodeURIComponent(id)}`, body)).data;
+  },
+
   async getEngines(): Promise<EngineRegistry> {
     const response = await http.get('/api/engines');
     return response.data;
