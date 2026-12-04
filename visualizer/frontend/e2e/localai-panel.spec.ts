@@ -12,7 +12,7 @@ import { localAIUrl } from './localai-stimulus';
  * - An agent turn from the panel reports its tool calls and lights
  *   `localai/agent_activity` on every engine.
  * - The OpenClaw agents the panel lists are the gateway config's.
- * - The tab renders the collection in the Perception view.
+ * - The Universe view's localAI tab renders the collection.
  *
  * Skipped where no localAI runs (the instance registry names no localai_api).
  * Removing a default-corpus source is not exercised: it returns only at a
@@ -117,10 +117,10 @@ test.describe('localAI panel', () => {
     if (body.gateway.asked && !body.gateway.error) expect(behaviors.every((a: any) => a.loaded)).toBeTruthy();
   });
 
-  test('the Perception view shows the localAI tab with the default corpus', async ({ page }) => {
+  test('the Universe view shows the localAI tab with the default corpus', async ({ page }) => {
     await page.goto(VIZ_URL);
-    await page.getByRole('button', { name: /Perception/i }).first().click().catch(() => undefined);
-    await page.getByRole('button', { name: /localAI/ }).click();
+    await page.getByTestId('nav-universe').click();
+    await page.getByTestId('uv-tab-localai').click();
     await expect(page.getByTestId('localai-panel')).toBeVisible();
     await expect(page.getByTestId('localai-sources')).toContainText('health/', { timeout: 20_000 });
   });

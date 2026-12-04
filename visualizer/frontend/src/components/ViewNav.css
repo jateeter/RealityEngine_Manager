@@ -50,3 +50,9 @@
   font-size: 12px;
   line-height: 1;
 }
+
+.view-nav-nav-universe.is-active {
+  background: rgba(196, 181, 253, 0.12);
+  border-color: rgba(196, 181, 253, 0.55);
+  color: #c4b5fd;
+}

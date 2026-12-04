@@ -18,6 +18,7 @@ import { RateLimitRegistry, RATE_WINDOW_MS } from './rateLimit.js';
 import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
+import { mountUniverse } from './universe/http.js';
 import { mountLocalAiPanel } from './localai/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
@@ -1175,6 +1176,11 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 // localAI's RAG collections, its agent graph and the OpenClaw gateway's agents,
 // for the universe the instance registry describes.
 mountLocalAiPanel(app, () => registryServices);
+
+// ── Universe view ────────────────────────────────────────────────────────────
+// Every registered instance side by side: corpus, input space and reality
+// events, read only.
+mountUniverse(app, () => engineInstances as unknown as import('./universe/panel.js').Instance[]);
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 

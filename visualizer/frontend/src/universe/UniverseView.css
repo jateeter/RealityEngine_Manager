@@ -1,0 +1,65 @@
+/* The Universe view. Manager's dark tokens (styles/viz.css); one hue for set
+   cells, blue step 400 as the K-line panel's bars, amber for differences. */
+.uv-root {
+  --uv-track: #1b2433;
+  --uv-lit: #3987e5;
+  --uv-src: #64748b;
+  --uv-src-off: #334155;
+  --uv-diff: #e0b44c;
+  min-height: 100vh;
+  background: var(--re-bg-1);
+  color: var(--re-text-0);
+  padding: 0 16px 48px;
+  font-size: 13px;
+}
+.uv-header { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--re-border); flex-wrap: wrap; }
+.uv-header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+.uv-live { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--re-text-1); }
+.uv-muted { color: var(--re-text-1); }
+.uv-warn { color: var(--uv-diff); font-size: 12px; }
+.uv-error { margin-top: 10px; padding: 8px 10px; border: 1px solid #7a3a3a; border-radius: 4px; color: #f2c4c4; }
+.uv-hint { color: var(--re-text-1); margin: 0 0 10px; }
+
+.uv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 14px; }
+.uv-card { background: var(--re-bg-2); border: 1px solid var(--re-border); border-radius: 6px; padding: 10px 12px; }
+.uv-card.is-on { border-color: var(--re-border-glow); }
+.uv-card.is-down { opacity: 0.55; }
+.uv-card-head { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.uv-role { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--re-border-bright); color: var(--re-text-1); }
+.uv-role-voter { color: var(--re-text-0); }
+.uv-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 8px 0 0; }
+.uv-facts dt { color: var(--re-text-1); }
+.uv-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.uv-cats { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11px; color: var(--re-text-1); }
+
+.uv-tabs { display: flex; gap: 4px; align-items: center; margin-top: 18px; border-bottom: 1px solid var(--re-border); }
+.uv-tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--re-text-1); padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; margin-bottom: -1px; }
+.uv-tabs button.is-active { color: var(--re-text-0); border-bottom-color: var(--uv-lit); }
+.uv-tabs .uv-muted { margin-left: auto; font-size: 12px; }
+
+.uv-section { margin-top: 14px; }
+.uv-root button, .uv-root input:not([type="checkbox"]) {
+  background: var(--re-bg-3); color: var(--re-text-0); border: 1px solid var(--re-border-bright); border-radius: 4px; padding: 4px 8px; font: inherit;
+}
+.uv-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.uv-filters input:not([type="checkbox"]) { width: 22em; }
+.uv-filters label { display: inline-flex; gap: 6px; align-items: center; color: var(--re-text-1); }
+.uv-grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.uv-grid th, .uv-grid td { text-align: left; padding: 4px 8px; border-top: 1px solid var(--re-border); }
+.uv-grid thead th { color: var(--re-text-1); font-weight: 500; border-top: none; position: sticky; top: 0; background: var(--re-bg-1); }
+.uv-grid tr.is-differ td:first-child { box-shadow: inset 3px 0 0 var(--uv-diff); }
+.uv-absent { color: var(--uv-diff); }
+
+.uv-row { margin-bottom: 16px; }
+.uv-row-head { display: flex; gap: 12px; align-items: baseline; margin-bottom: 4px; }
+.uv-strip { position: relative; }
+.uv-strip canvas { width: 100%; height: auto; display: block; border-radius: 3px; }
+.uv-strip-tip { position: absolute; top: 100%; margin-top: 4px; background: var(--re-bg-3); border: 1px solid var(--re-border-bright); border-radius: 4px; padding: 3px 8px; font-size: 12px; white-space: nowrap; pointer-events: none; z-index: 2; }
+
+.uv-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.uv-col { background: var(--re-bg-2); border: 1px solid var(--re-border); border-radius: 6px; padding: 10px 12px; min-width: 0; }
+.uv-col h3 { margin: 0 0 4px; font-size: 14px; }
+.uv-col h4 { margin: 12px 0 4px; font-size: 12px; color: var(--re-text-1); font-weight: 500; }
+.uv-col ul { margin: 0; padding-left: 16px; }
+.uv-col li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uv-pre { font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow: auto; background: var(--re-bg-3); padding: 6px; border-radius: 4px; }

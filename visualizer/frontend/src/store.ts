@@ -61,7 +61,7 @@ const DEFAULT_GRAPH_FILTERS: GraphFilterState = {
 
 interface VisualizerState {
   // The two top-level views, switched by ViewNav (#306).
-  currentView: 'selection' | 'perceptual-engine' | 'klines';
+  currentView: 'selection' | 'perceptual-engine' | 'klines' | 'universe';
 
   settings: VisualizerSettings;
   updateSettings: (patch: Partial<VisualizerSettings>) => void;
@@ -90,7 +90,7 @@ interface VisualizerState {
   setActiveEngineId: (id: string | null) => void;
   setMachineSelection: (machines: SelectedMachine[]) => void;
 
-  setCurrentView: (view: 'selection' | 'perceptual-engine' | 'klines') => void;
+  setCurrentView: (view: 'selection' | 'perceptual-engine' | 'klines' | 'universe') => void;
   setMachines: (machines: Machine[]) => void;
   notifyMachinesChanged: () => void;
   loadMachine: (machineId: string) => Promise<void>;

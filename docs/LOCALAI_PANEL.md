@@ -1,6 +1,6 @@
 # The localAI panel
 
-RealityEngine_Manager#298. The Perception view's **localAI** tab shows what
+RealityEngine_Manager#298. The Universe view's **localAI** tab (#393; it was the Perception view's until then) shows what
 localAIStack answers from (its RAG collections) and who acts on its behalf
 (its agent graph and the OpenClaw gateway's agents), without `curl` or scripts.
 
