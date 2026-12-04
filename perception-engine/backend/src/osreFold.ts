@@ -54,9 +54,13 @@ export function osreFoldCellsWithMachine(
     const offset = typeof op?.region?.offset === 'number' ? op.region.offset : -1;
     const length = typeof op?.region?.length === 'number' ? op.region.length : 0;
     if (!machineId || offset < 0) continue;
-    const m = getMachine(machineId);
-    const name = typeof m?.name === 'string' ? m.name : typeof op.machineName === 'string' ? op.machineName : machineId;
-    const transformation = typeof m?.outputMergeTransformation === 'string' ? m.outputMergeTransformation : 'or';
+    // The entry carries the transformation its fold applied (SURFACE_SPEC
+    // 1.3.0, RealityEngine_CI#972); an RE that predates it is read through
+    // the binding cache.
+    const carried = typeof op.outputMergeTransformation === 'string' ? op.outputMergeTransformation : null;
+    const m = carried === null ? getMachine(machineId) : undefined;
+    const name = typeof op.machineName === 'string' ? op.machineName : typeof m?.name === 'string' ? m.name : machineId;
+    const transformation = carried ?? (typeof m?.outputMergeTransformation === 'string' ? m.outputMergeTransformation : 'or');
     for (let cell = offset; cell < offset + length; cell++) {
       const prior = byCell.get(cell);
       if (!prior || name < prior.name) byCell.set(cell, { name, transformation });
