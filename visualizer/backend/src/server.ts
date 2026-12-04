@@ -18,6 +18,7 @@ import { RateLimitRegistry, RATE_WINDOW_MS } from './rateLimit.js';
 import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
+import { mountLocalAiPanel } from './localai/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
@@ -76,6 +77,9 @@ interface EngineInstance {
 }
 
 let engineInstances: EngineInstance[] = [];
+// The instance registry's support services ({name: {url, port}}): localAI and the
+// OpenClaw gateway for the localAI panel (#298).
+let registryServices: Record<string, { url?: string }> = {};
 let activeEngineId: string | null = null;
 
 // ── Per-request engine binding ────────────────────────────────────────────────
@@ -144,7 +148,8 @@ async function syncRegistry(): Promise<void> {
   if (!RE_REGISTRY_URL) return;
   try {
     const res = await axios.get(RE_REGISTRY_URL, { timeout: 3000 });
-    const data = res.data as { instances?: EngineInstance[] };
+    const data = res.data as { instances?: EngineInstance[]; services?: Record<string, { url?: string }> };
+    if (data.services && typeof data.services === 'object') registryServices = data.services;
     const fresh = data.instances ?? [];
     // Only replace the known-good list when the registry returns at least one
     // instance.  An empty response is treated as a transient outage so stale
@@ -1165,6 +1170,11 @@ mountInstantiation(app, () => engineInstances, instantiationConfig());
 // Capture on and off, knobs, histograms, archive and schedules, across every
 // registered instance. The registry's own fields (role included) pass through.
 mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.js').Instance[]);
+
+// ── localAI panel (RealityEngine_Manager#298) ─────────────────────────────────
+// localAI's RAG collections, its agent graph and the OpenClaw gateway's agents,
+// for the universe the instance registry describes.
+mountLocalAiPanel(app, () => registryServices);
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
