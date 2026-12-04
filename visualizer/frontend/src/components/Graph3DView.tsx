@@ -551,6 +551,35 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     return mountMachinesGraph();
   }, [graphData, mode, eventNodes, eventEdges]);
 
+  // ── Size the canvas to its container, not the window ──────────────────────
+  // 3d-force-graph defaults to window.innerWidth × innerHeight. Beside the
+  // machine tree the container is narrower than that, so the canvas ran past
+  // it and the container's overflow cut off the right of the scene: at
+  // 1024×640 a 1024px canvas started at x=342, and every node in its right
+  // third could be neither seen nor hovered (#248). Declared after the mount
+  // effect, so graphRef holds the graph that effect just built.
+  useEffect(() => {
+    const container = containerRef.current;
+    const graph = graphRef.current;
+    if (!container || !graph) return;
+    const fit = () => {
+      const { clientWidth: w, clientHeight: h } = container;
+      if (w > 0 && h > 0) graph.width(w).height(h);
+    };
+    fit();
+    // The graph instance rides on its container, as d3 hangs `__data__` on a
+    // 2D node: an e2e spec projects nodes to the screen through it
+    // (graph2ScreenCoords) instead of sweeping the canvas for a hit.
+    const host = container as HTMLDivElement & { __graph3d?: ForceGraph3DInstance };
+    host.__graph3d = graph;
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    ro?.observe(container);
+    return () => {
+      ro?.disconnect();
+      if (host.__graph3d === graph) delete host.__graph3d;
+    };
+  }, [graphData, mode, eventNodes, eventEdges]);
+
   // ── Update nodes, links, and bubbles when domain filter or graph filter changes ──────────
   useEffect(() => {
     const graph = graphRef.current;
@@ -918,10 +947,29 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       canvas.style.cursor = '';
     };
 
+    // Leaving the canvas ends a node hover, as d3's mouseleave does in 2D.
+    // Only pointermove ever closed it, and nothing moves over the canvas once
+    // the pointer is off it: a tooltip opened from a node near the edge stayed
+    // open after the pointer left for the tree or the header (#248). Entering
+    // the panel itself also leaves the canvas; the panel's own mouseenter
+    // cancels this close, exactly as in 2D.
+    const onPointerLeave = () => {
+      if (dragDomainId) return;   // a membrane drag holds pointer capture
+      if (hoveredNodeId !== null) {
+        hoveredNodeId = null;
+        onMachineHoverRef.current?.(null);
+      }
+      if (domainTooltipRef.current !== null) {
+        domainTooltipRef.current = null;
+        setDomainTooltipRef.current(null);
+      }
+    };
+
     canvas.addEventListener('pointerdown', onPointerDown, { capture: true });
     canvas.addEventListener('pointermove', onPointerMove, { capture: true });
     canvas.addEventListener('pointerup',   onPointerUp,   { capture: true });
     canvas.addEventListener('pointercancel', onPointerUp, { capture: true });
+    canvas.addEventListener('pointerleave', onPointerLeave);
 
     return () => {
       clearInterval(hullInterval);
@@ -930,6 +978,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       canvas.removeEventListener('pointermove',   onPointerMove, { capture: true });
       canvas.removeEventListener('pointerup',     onPointerUp,   { capture: true });
       canvas.removeEventListener('pointercancel', onPointerUp,   { capture: true });
+      canvas.removeEventListener('pointerleave',  onPointerLeave);
       // Clear any stale hover state so the shared tooltip overlay closes
       // when the user toggles back to 2D.
       onMachineHoverRef.current?.(null);
@@ -1075,6 +1124,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     <>
       <div
         ref={containerRef}
+        data-testid="graph-3d"
         style={{
           width: '100%',
           height: '100%',
