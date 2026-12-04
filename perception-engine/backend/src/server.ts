@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { FrameStarter, StarterRefusal } from './frameStarter.js';
 import { osreFoldCellsWithMachine } from './osreFold.js';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -299,6 +300,21 @@ let machineCatalogRefreshedAt = 0;
 let machineCatalogFingerprint = '';
 // Machines whose fill failed this step: their drops are droppedCatalogCold.
 const machineCatalogFailed = new Set<string>();
+// The frame starter (SURFACE_SPEC "Frame starter", #972): its role at boot
+// from PE_FRAME_STARTER / PE_FRAME_ORACLE, off unless configured.
+const frameStarter = new FrameStarter(REALITY_ENGINE_URL, {
+  get: async (url) => (await reAxios.get(url, { timeout: 30_000 })).data,
+  post: async (url, body, key) => {
+    const r = await reAxios.post(url, body, { timeout: 30_000, validateStatus: () => true,
+      headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    return { status: r.status, data: r.data };
+  },
+});
+if (process.env['PE_FRAME_STARTER']) {
+  frameStarter.set(process.env['PE_FRAME_STARTER'], process.env['PE_FRAME_ORACLE'] || undefined)
+    .catch((e) => console.error(`frame starter: PE_FRAME_STARTER=${process.env['PE_FRAME_STARTER']} refused: ${e.message}`));
+}
+
 async function fillMachineCatalog(step: any): Promise<void> {
   const fingerprint = typeof step?.corpus?.fingerprint === 'string' ? step.corpus.fingerprint : '';
   if (fingerprint && fingerprint !== machineCatalogFingerprint) {
@@ -729,6 +745,8 @@ async function doPush(): Promise<PushResult> {
     // step k has committed and ISRE(k+1) is not yet presented (#972).
     await fillMachineCatalog(step);
     await injectMutations();
+    // The step's K-line facts go to the frame starter, off the push path (#972).
+    frameStarter.enqueue(step);
     // The OSRE cells this push produced (ARBITER_CONTRACT.md §4.4b).
     engine.setOsreFold(osreFoldCellsWithMachine(step, (id) => machineCatalog.get(id)));
 
@@ -2318,7 +2336,17 @@ app.post('/api/auto/stop', (_req: Request, res: Response) => {
 
 // Update engine configuration (matchAlgorithm etc.)
 app.patch('/api/config', async (req: Request, res: Response) => {
-  const { matchAlgorithm } = req.body;
+  const { matchAlgorithm, frameStarter: starterRole, frameOracle } = req.body;
+  // The frame starter (#972), applied first: a refusal changes nothing.
+  if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null) {
+    try {
+      await frameStarter.set(starterRole, frameOracle);
+    } catch (e) {
+      const status = e instanceof StarterRefusal ? e.status : 500;
+      res.status(status).json({ error: (e as Error).message });
+      return;
+    }
+  }
   if (matchAlgorithm !== undefined) {
     if (matchAlgorithm !== 'gte' && matchAlgorithm !== 'equals') {
       res.status(400).json({ error: 'matchAlgorithm must be "gte" or "equals"' });
@@ -2327,7 +2355,15 @@ app.patch('/api/config', async (req: Request, res: Response) => {
     engine.setMatchAlgorithm(matchAlgorithm as MatchAlgorithm);
     await saveAndBroadcast();
   }
-  res.json({ success: true, matchAlgorithm: engine.matchAlgorithm });
+  res.json({ success: true, matchAlgorithm: engine.matchAlgorithm,
+    frameStarter: frameStarter.role, frameOracle: frameStarter.oracle || null });
+});
+
+// The frame starter (SURFACE_SPEC "Frame starter", #972).
+app.get('/api/frames/started', (_req: Request, res: Response) => { res.json(frameStarter.started()); });
+app.post('/api/frames/requests', async (req: Request, res: Response) => {
+  const { status, body } = await frameStarter.request(req.body ?? {});
+  res.status(status).json(body);
 });
 
 // Reset engine step counter and test source indices
