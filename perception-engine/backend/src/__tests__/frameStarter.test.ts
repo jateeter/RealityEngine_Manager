@@ -55,6 +55,7 @@ describe('FrameStarter', () => {
   it('opens, fires once, resumes k0 and closes, with its sole-use key and the address from the file', async () => {
     const s = new FrameStarter('http://re', fake());
     await s.set('self', undefined);
+    s.setSelect([{ machine: 'M' }]);
     const op = { machineName: 'M', governance: { contract: 'x' }, klines: [opened.id] };
     s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
     s.enqueue(step(4, { mergeBatch: [op] }));
@@ -75,11 +76,23 @@ describe('FrameStarter', () => {
     const s = new FrameStarter('http://re', fake());
     expect((await s.request({ event: 'opened', key: 'k' })).status).toBe(409);
     await s.set('oracle', undefined);
+    s.setSelect([{ machine: 'M', sequence: 's1' }]);
+    expect((await s.request({ event: 'opened', key: 'x', machine: 'Other', sequence: 'q' })).body.verdict).toBe('untracked');
     const fk = frameKey('fp', 'M', 's1', 3, 'departure');
     expect((await s.request({ event: 'opened', key: fk, kline: 'x:1', instance: 'other' })).body.verdict).toBe('pending');
     s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
     await s.drained();
     expect(calls.some(c => c.url.endsWith('/frames/frame-1/concurrences') && c.key === 'shared')).toBe(true);
     expect(s.started().pending).toBe(0);
+  });
+
+  it('frames nothing until selected, and a malformed selection changes nothing', async () => {
+    const s = new FrameStarter('http://re', fake());
+    await s.set('self', undefined);
+    s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
+    await s.drained();
+    expect(calls).toEqual([]);
+    expect(() => s.setSelect([{ sequence: 'x' }])).toThrow(StarterRefusal);
+    expect(s.select).toEqual([]);
   });
 });

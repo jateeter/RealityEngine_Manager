@@ -114,6 +114,11 @@ export const api = {
     return (await http.put(`/api/frame-starter/${encodeURIComponent(id)}`, body)).data;
   },
 
+  /** Sets every PE's frame selection, read back per PE. */
+  async setFrameSelect(frameSelect: Array<{ machine: string; sequence?: string }>): Promise<{ instances: FrameStarterStatus[] }> {
+    return (await http.put('/api/frame-starter/select', { frameSelect })).data;
+  },
+
   async getEngines(): Promise<EngineRegistry> {
     const response = await http.get('/api/engines');
     return response.data;

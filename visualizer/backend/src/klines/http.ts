@@ -18,7 +18,7 @@ import { analyzeCompositions, analyzeKlines, sideBySide, type KlineAnalysis } fr
 import { archiveOne, archiveRoot, archivedRecords, readCatalog, type Kind } from './archive.js';
 import { instanceStatus, paged, roleOf, setCapture, setKnob, validKnob, PE_KNOBS, RE_KNOBS, type Http, type Instance, type Knob } from './panel.js';
 import { Scheduler, stateFile, type Deps } from './scheduler.js';
-import { setStarter, starterStatus, validStarter, type StarterRole } from './frameStarter.js';
+import { setSelect, setStarter, starterStatus, validSelect, validStarter, type FrameSelection, type StarterRole } from './frameStarter.js';
 
 const keep = { validateStatus: () => true, timeout: 30_000 };
 
@@ -82,6 +82,30 @@ export function mountKlinePanel(app: Express, instances: () => Instance[], http:
   //   PUT /api/frame-starter/:id    {frameStarter, frameOracle?}, read back
   app.get('/api/frame-starter', async (_req: Request, res: Response) => {
     res.json({ instances: await Promise.all(instances().map(i => starterStatus(http, i))) });
+  });
+  //   PUT /api/frame-starter/select       {frameSelect}  every PE, read back
+  //   PUT /api/frame-starter/:id/select   {frameSelect}  one PE, read back
+  // Which K-lines are framed: none unless selected (owner, 2026-12-04). An
+  // oracle and its delegates should share one selection.
+  app.put('/api/frame-starter/select', async (req: Request, res: Response) => {
+    const select = req.body?.frameSelect;
+    const invalid = validSelect(select);
+    if (invalid) return res.status(400).json({ error: invalid });
+    const results = await Promise.all(instances().filter((i) => i.pe_url).map(async (i) => {
+      const r = await setSelect(http, i, select as FrameSelection[]);
+      return { ...r.status, ...(r.refused ? { refused: r.refused.error } : {}) };
+    }));
+    res.status(results.some((r: any) => r.refused && r.supported) ? 502 : 200).json({ instances: results });
+  });
+  app.put('/api/frame-starter/:id/select', async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    const inst = find(id);
+    if (!inst) return res.status(404).json({ error: `instance ${id} is not in the instance registry` });
+    const invalid = validSelect(req.body?.frameSelect);
+    if (invalid) return res.status(400).json({ error: invalid });
+    const { status, refused } = await setSelect(http, inst, req.body.frameSelect as FrameSelection[]);
+    if (refused) return res.status(refused.status >= 400 ? refused.status : 502).json({ error: refused.error, status });
+    res.json(status);
   });
   app.put('/api/frame-starter/:id', async (req: Request, res: Response) => {
     const id = String(req.params.id);

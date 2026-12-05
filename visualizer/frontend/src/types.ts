@@ -346,6 +346,8 @@ export interface FrameStarterStatus {
   supported: boolean;
   starter?: 'off' | 'self' | 'oracle' | 'delegate';
   oracle?: string | null;
+  /** Which K-lines are framed: none unless selected (owner, 2026-12-04). */
+  select?: Array<{ machine: string; sequence?: string }>;
   counts?: { started: number; resumed: number; closed: number; concurrences: number; divergences: number;
              undelivered: number; pending: number; errors: number };
   error?: string;

@@ -59,6 +59,11 @@ export class FrameStarter {
   private keyFrames = new Map<string, string>();
   private machineIds = new Map<string, string>();
   private pending: any[] = [];
+  // Which K-lines are framed (owner, 2026-12-04): none by default. A K-line is
+  // framed when, at its open, its machine (and sequence, when named) is
+  // selected; it keeps its frame to its close.
+  select: Array<{ machine: string; sequence?: string }> = [];
+  private delegated = new Set<string>();
   private last: any[] = [];
   private counts: Record<string, number> = Object.fromEntries(COUNTS.map(k => [k, 0]));
 
@@ -92,6 +97,19 @@ export class FrameStarter {
     }
     this.role = role;
     this.oracle = role === 'delegate' ? oracleId : '';
+  }
+
+  /** Applies a frameSelect value, an array of {machine, sequence?}; throws a
+   *  StarterRefusal (400) and changes nothing when it is malformed. */
+  setSelect(v: unknown): void {
+    const ok = Array.isArray(v) && v.every((e: any) => e && typeof e === 'object' && typeof e.machine === 'string' && e.machine
+      && (e.sequence === undefined || e.sequence === null || typeof e.sequence === 'string'));
+    if (!ok) throw new StarterRefusal(400, 'frameSelect requires an array of {machine, sequence?}');
+    this.select = (v as any[]).map((e) => (typeof e.sequence === 'string' ? { machine: e.machine, sequence: e.sequence } : { machine: e.machine }));
+  }
+
+  private selected(machine: string, sequence: string): boolean {
+    return this.select.some((e) => e.machine === machine && (e.sequence === undefined || e.sequence === sequence));
   }
 
   /** The step's K-line facts, queued in step order, off the push path (#972). */
@@ -132,7 +150,8 @@ export class FrameStarter {
     for (const o of klines.opened ?? []) {
       const machine = String(o.focal?.machine ?? ''), sequence = String(o.focal?.sequence ?? '');
       const fk = frameKey(fingerprint, machine, sequence, Number(o.open?.step ?? 0), String(o.open?.reason ?? 'departure'));
-      if (role === 'delegate') { await this.delegate('opened', fk, o.id, n, oracleId); continue; }
+      if (!this.selected(machine, sequence)) continue; // not framed unless selected (frameSelect)
+      if (role === 'delegate') { this.delegated.add(o.id); await this.delegate('opened', fk, o.id, n, oracleId, machine, sequence); continue; }
       const kline = { id: o.id, instance, focal: { machine, machineId: await this.machineId(machine), sequence },
         open: o.open, chain: o.chain, continues: o.continues, fedBy: o.fedBy };
       const f = await this.lifecycle('/klines/frames', { key: fk, kline, corpus: step.corpus }, key);
@@ -148,7 +167,7 @@ export class FrameStarter {
     for (const op of step.mergeBatch ?? []) {
       if (!op?.governance || typeof op.governance !== 'object') continue;
       for (const kid of op.klines ?? []) {
-        if (role === 'delegate') { await this.delegate('firing', '', kid, n, oracleId); continue; }
+        if (role === 'delegate') { if (this.delegated.has(kid)) await this.delegate('firing', '', kid, n, oracleId); continue; }
         const fid = this.klineFrames.get(kid);
         if (!fid) continue;
         const fired = await this.lifecycle(`/klines/frames/${fid}/firings`, { step: n, op }, key);
@@ -158,7 +177,7 @@ export class FrameStarter {
         if (typeof resumed.outcome === 'string') this.counts['resumed']!++;
       }
     }
-    if (role === 'delegate') return;
+    if (role === 'delegate') { for (const c of klines.closed ?? []) this.delegated.delete(c.id); return; }
     for (const c of klines.closed ?? []) {
       const fid = this.klineFrames.get(c.id);
       if (!fid) continue;
@@ -171,13 +190,14 @@ export class FrameStarter {
 
   /** A delegate's request to its oracle's PE, resolved through the instance
    *  registry. Undeliverable: counted, and nothing is started. */
-  private async delegate(event: string, fk: string, kline: string, step: number, oracleId: string): Promise<void> {
+  private async delegate(event: string, fk: string, kline: string, step: number, oracleId: string,
+                         machine?: string, sequence?: string): Promise<void> {
     try {
       const registry = await this.http.get(process.env['RE_REGISTRY_URL'] ?? '');
       const peUrl = String((registry?.instances ?? []).find((i: any) => i.id === oracleId)?.pe_url ?? '').replace(/\/+$/, '');
       if (peUrl) {
         const r = await this.http.post(`${peUrl}/api/frames/requests`,
-          { key: fk, kline, instance: await this.instance(), step, event });
+          { key: fk, kline, instance: await this.instance(), step, event, machine: machine ?? null, sequence: machine ? sequence : null });
         if (r.status < 300) return;
       }
     } catch { /* undelivered */ }
@@ -205,6 +225,11 @@ export class FrameStarter {
     const pending = { success: true, frame: null, verdict: 'pending' };
     if (this.role !== 'oracle') return { status: 409, body: { error: 'this PE is not an oracle' } };
     if (body?.event !== 'opened') return { status: 200, body: pending };
+    // A K-line outside this oracle's own selection is untracked here, answered
+    // at once and never held as pending.
+    if (typeof body.machine === 'string' && !this.selected(body.machine, String(body.sequence ?? ''))) {
+      return { status: 200, body: { success: true, frame: null, verdict: 'untracked' } };
+    }
     const fid = this.keyFrames.get(body.key);
     if (!fid) { this.pending.push(body); return { status: 200, body: pending }; }
     return { status: 200, body: await this.recordConcurrence(fid, body) };
@@ -212,6 +237,6 @@ export class FrameStarter {
 
   /** GET /api/frames/started. */
   started(): any {
-    return { role: this.role, oracle: this.oracle || null, ...this.counts, pending: this.pending.length, last: [...this.last] };
+    return { role: this.role, oracle: this.oracle || null, select: [...this.select], ...this.counts, pending: this.pending.length, last: [...this.last] };
   }
 }

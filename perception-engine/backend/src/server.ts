@@ -310,6 +310,10 @@ const frameStarter = new FrameStarter(REALITY_ENGINE_URL, {
     return { status: r.status, data: r.data };
   },
 });
+if (process.env['PE_FRAME_SELECT']) {
+  try { frameStarter.setSelect(JSON.parse(process.env['PE_FRAME_SELECT'])); }
+  catch { console.error('frame starter: PE_FRAME_SELECT refused: an array of {machine, sequence?} is required'); }
+}
 if (process.env['PE_FRAME_STARTER']) {
   frameStarter.set(process.env['PE_FRAME_STARTER'], process.env['PE_FRAME_ORACLE'] || undefined)
     .catch((e) => console.error(`frame starter: PE_FRAME_STARTER=${process.env['PE_FRAME_STARTER']} refused: ${e.message}`));
@@ -2336,11 +2340,12 @@ app.post('/api/auto/stop', (_req: Request, res: Response) => {
 
 // Update engine configuration (matchAlgorithm etc.)
 app.patch('/api/config', async (req: Request, res: Response) => {
-  const { matchAlgorithm, frameStarter: starterRole, frameOracle } = req.body;
+  const { matchAlgorithm, frameStarter: starterRole, frameOracle, frameSelect } = req.body;
   // The frame starter (#972), applied first: a refusal changes nothing.
-  if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null) {
+  if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null || (frameSelect ?? null) !== null) {
     try {
-      await frameStarter.set(starterRole, frameOracle);
+      if ((frameSelect ?? null) !== null) frameStarter.setSelect(frameSelect);
+      if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null) await frameStarter.set(starterRole, frameOracle);
     } catch (e) {
       const status = e instanceof StarterRefusal ? e.status : 500;
       res.status(status).json({ error: (e as Error).message });
@@ -2356,7 +2361,7 @@ app.patch('/api/config', async (req: Request, res: Response) => {
     await saveAndBroadcast();
   }
   res.json({ success: true, matchAlgorithm: engine.matchAlgorithm,
-    frameStarter: frameStarter.role, frameOracle: frameStarter.oracle || null });
+    frameStarter: frameStarter.role, frameOracle: frameStarter.oracle || null, frameSelect: frameStarter.select });
 });
 
 // The frame starter (SURFACE_SPEC "Frame starter", #972).

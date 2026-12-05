@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { setStarter, starterStatus, validStarter } from '../klines/frameStarter.js';
+import { setSelect, setStarter, starterStatus, validSelect, validStarter } from '../klines/frameStarter.js';
 import type { Http, Instance } from '../klines/panel.js';
 
 // A stub PE serving the frame starter the way the voters do (#972).
 class Pe {
-  role = 'off'; oracle: string | null = null; hasKey = true; served = true;
+  role = 'off'; oracle: string | null = null; hasKey = true; served = true; select: any[] = [];
   http(): Http {
     const ok = (data: any) => ({ status: 200, data });
     return {
       get: async () => this.served
-        ? ok({ role: this.role, oracle: this.oracle, started: 3, resumed: 1, closed: 2, concurrences: 0, divergences: 0, undelivered: 0, pending: 0, errors: 0, last: [] })
+        ? ok({ role: this.role, oracle: this.oracle, select: this.select, started: 3, resumed: 1, closed: 2, concurrences: 0, divergences: 0, undelivered: 0, pending: 0, errors: 0, last: [] })
         : { status: 404, data: { error: 'Not found' } },
       patch: async (_url, body: any) => {
+        if (body.frameSelect) { this.select = body.frameSelect; return ok({ success: true, frameSelect: this.select }); }
         if (body.frameStarter === 'self' && !this.hasKey) return { status: 409, data: { error: 'frameStarter self requires its key' } };
         this.role = body.frameStarter; this.oracle = body.frameStarter === 'delegate' ? body.frameOracle : null;
         return ok({ success: true, frameStarter: this.role });
@@ -51,5 +52,15 @@ describe('frame starter (Settings › Agentic workflow)', () => {
     expect(validStarter('delegate', 'go-1', all, 'lsp-1')).toMatch(/not in the instance registry/);
     expect(validStarter('self', 'cpp-1', all, 'lsp-1')).toBe('frameOracle is only for a delegate');
     expect(validStarter('delegate', 'cpp-1', all, 'lsp-1')).toBeNull();
+  });
+
+  it('sets a frame selection and reads it back; a malformed one is refused first', async () => {
+    const pe = new Pe();
+    const r = await setSelect(pe.http(), inst('cpp-1'), [{ machine: 'M' }, { machine: 'N', sequence: 's' }]);
+    expect(r.refused).toBeUndefined();
+    expect(r.status.select).toEqual([{ machine: 'M' }, { machine: 'N', sequence: 's' }]);
+    expect(validSelect([{ sequence: 'x' }])).toMatch(/frameSelect requires/);
+    expect(validSelect('M')).toMatch(/frameSelect requires/);
+    expect(validSelect([])).toBeNull();
   });
 });
