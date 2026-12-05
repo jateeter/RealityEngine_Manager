@@ -1,6 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 import { laneTlsUse } from './e2e/lane-tls';
 import { registryUrl } from './e2e/registry-url';
+import { httpsUrl } from './e2e/https-url';
+
+const frontendUrl = httpsUrl(process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173');
 
 export default defineConfig({
   testDir: './e2e',
@@ -53,7 +56,7 @@ export default defineConfig({
     // so every test failed before reaching the app — including
     // `shows the active engine instance`, a single toBeVisible.
     // RealityEngine_Manager#117.
-    baseURL: process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173',
+    baseURL: frontendUrl,
     // The dev/deployment certificate is self-signed.
     ignoreHTTPSErrors: true,
     // On the TLS lane (RE_TLS=on): verified against the lane CA, and the
@@ -83,7 +86,7 @@ export default defineConfig({
 
   webServer: {
     command: 'npm run dev',
-    url: process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173',
+    url: frontendUrl,
     // The deployment gate runs against an already-running universe; only a bare
     // local run should start its own dev server.
     reuseExistingServer: !process.env.CI,

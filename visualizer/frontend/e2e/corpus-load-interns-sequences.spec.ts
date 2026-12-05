@@ -15,8 +15,9 @@
  */
 
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { httpsUrl } from './https-url';
 
-const VIZ_URL = process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173';
+const VIZ_URL = httpsUrl(process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173');
 
 interface Instance { id: string; runtime?: string }
 interface Machine { id: string; name: string; metadata?: { inputSequences?: unknown[] } }
