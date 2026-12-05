@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { registryUrl } from './registry-url';
 import { localAIUrl } from './localai-stimulus';
+import { httpsUrl } from './https-url';
 
 /**
  * The localAI panel (RealityEngine_Manager#298), against a live localAI resolved
@@ -18,8 +19,8 @@ import { localAIUrl } from './localai-stimulus';
  * Removing a default-corpus source is not exercised: it returns only at a
  * localAI restart, which a spec does not cause.
  */
-const VIZ_URL = process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173';
-const VIZ_API = process.env.VIZ_BASE_URL ?? 'https://localhost:3001';
+const VIZ_URL = httpsUrl(process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173');
+const VIZ_API = httpsUrl(process.env.VIZ_BASE_URL ?? 'https://localhost:3001');
 const SOURCE = `e2e-localai-panel-${Date.now()}.md`;
 const QUESTION = 'flamingo stance balance drill after lunch';
 const TEXT = '# Flamingo stance\n\nThe flamingo stance balance drill: stand on one leg for thirty seconds after lunch, then switch.';
