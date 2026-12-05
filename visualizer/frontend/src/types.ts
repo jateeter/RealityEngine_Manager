@@ -338,6 +338,21 @@ export interface EngineInstance {
   role?: 'follower' | string;
 }
 
+/** One PE's frame starter (RealityEngine_CI#972), as GET /api/frame-starter reads it. */
+export interface FrameStarterStatus {
+  id: string;
+  runtime: string;
+  role: 'voter' | 'follower';
+  supported: boolean;
+  starter?: 'off' | 'self' | 'oracle' | 'delegate';
+  oracle?: string | null;
+  /** Which K-lines are framed: none unless selected (owner, 2026-12-04). */
+  select?: Array<{ machine: string; sequence?: string }>;
+  counts?: { started: number; resumed: number; closed: number; concurrences: number; divergences: number;
+             undelivered: number; pending: number; errors: number };
+  error?: string;
+}
+
 export interface EngineRegistry {
   instances: EngineInstance[];
   activeId: string | null;
