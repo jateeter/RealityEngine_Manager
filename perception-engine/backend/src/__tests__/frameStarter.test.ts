@@ -95,4 +95,18 @@ describe('FrameStarter', () => {
     expect(() => s.setSelect([{ sequence: 'x' }])).toThrow(StarterRefusal);
     expect(s.select).toEqual([]);
   });
+
+  it('follows an open frame to its close after the starter is switched off', async () => {
+    const s = new FrameStarter('http://re', fake());
+    await s.set('self', undefined);
+    s.setSelect([{ machine: 'M' }]);
+    s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
+    await s.set('off', undefined);
+    s.enqueue(step(4, { klines: { opened: [], closed: [{ id: opened.id, outcome: 'abandoned', reason: null,
+      close: { step: 4 }, difference: null, subsumedBy: null }], sustainEnded: [] } }));
+    await s.drained();
+    expect(calls.map(c => c.url.replace('https://lifecycle.test', ''))).toEqual(['/klines/frames', '/klines/frames/frame-1/close']);
+    expect(calls[1]!.key).toBe('sole');
+    expect(s.started()).toMatchObject({ role: 'off', started: 1, closed: 1, queued: 0, open: 0 });
+  });
 });

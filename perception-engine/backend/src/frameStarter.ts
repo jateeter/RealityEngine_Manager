@@ -64,6 +64,10 @@ export class FrameStarter {
   // selected; it keeps its frame to its close.
   select: Array<{ machine: string; sequence?: string }> = [];
   private delegated = new Set<string>();
+  // frame id -> the key that opened it: a frame is followed to its close with
+  // it, whatever the role or the selection does after (owner, 2026-12-04).
+  private frameKeys = new Map<string, string>();
+  private queued = 0;
   private last: any[] = [];
   private counts: Record<string, number> = Object.fromEntries(COUNTS.map(k => [k, 0]));
 
@@ -112,14 +116,31 @@ export class FrameStarter {
     return this.select.some((e) => e.machine === machine && (e.sequence === undefined || e.sequence === sequence));
   }
 
-  /** The step's K-line facts, queued in step order, off the push path (#972). */
+  /** The step's K-line facts, queued in step order, off the push path (#972),
+   *  with the role, the oracle and which opened K-lines are selected taken now:
+   *  a K-line's frame is decided at its open, however late the queue reaches
+   *  it. Off with nothing open, nothing is queued; open frames are followed to
+   *  their close after a switch-off. */
   enqueue(step: any): void {
-    if (this.role === 'off') return;
-    const facts = { stepNumber: step?.stepNumber, corpus: step?.corpus, klines: step?.klines, mergeBatch: step?.mergeBatch };
+    // Queued steps may still open frames, so a step is skipped only when
+    // nothing is open and nothing is queued.
+    if (this.role === 'off' && this.klineFrames.size === 0 && this.delegated.size === 0 && this.queued === 0) return;
+    const selected = this.role === 'off' ? [] : (step?.klines?.opened ?? [])
+      .filter((o: any) => this.selected(String(o.focal?.machine ?? ''), String(o.focal?.sequence ?? '')))
+      .map((o: any) => o.id);
+    const facts = { stepNumber: step?.stepNumber, corpus: step?.corpus, klines: step?.klines, mergeBatch: step?.mergeBatch,
+      role: this.role, oracle: this.oracle, selected };
+    this.queued += 1;
     this.queue = this.queue.then(() => this.runStep(facts)).catch((e) => {
       this.counts['errors']!++;
       console.error(`frame starter: ${e?.message ?? e}`);
-    });
+    }).finally(() => { this.queued -= 1; });
+  }
+
+  /** A lifecycle refusal of a firing, resume or close: counted and logged. */
+  private refused(what: string, fid: string, answer: unknown): void {
+    console.error(`frame starter: ${what} ${fid} refused: ${JSON.stringify(answer ?? null).slice(0, 300)}`);
+    this.counts['errors']!++;
   }
 
   /** Resolves once every queued step has run (tests). */
@@ -139,52 +160,61 @@ export class FrameStarter {
   }
 
   private async runStep(step: any): Promise<void> {
-    const role = this.role, oracleId = this.oracle;
+    const role: string = step.role ?? 'off', oracleId: string = step.oracle ?? '';
+    const chosen = new Set<string>(step.selected ?? []);
     const klines = step.klines;
-    if (role === 'off' || !klines || typeof klines !== 'object') return;
+    if (!klines || typeof klines !== 'object') return;
     const instance = await this.instance();
     const fingerprint = String(step.corpus?.fingerprint ?? '');
     const key = role === 'oracle' ? readKey('lifecycle-starter-shared.token')
       : role === 'self' ? readKey(`lifecycle-starter-${instance}.token`) : '';
     const n = Number(step.stepNumber ?? 0);
-    for (const o of klines.opened ?? []) {
+    // New frames: only K-lines selected at their open, and only while on.
+    for (const o of role === 'off' ? [] : klines.opened ?? []) {
+      if (!chosen.has(o.id)) continue;
       const machine = String(o.focal?.machine ?? ''), sequence = String(o.focal?.sequence ?? '');
       const fk = frameKey(fingerprint, machine, sequence, Number(o.open?.step ?? 0), String(o.open?.reason ?? 'departure'));
-      if (!this.selected(machine, sequence)) continue; // not framed unless selected (frameSelect)
       if (role === 'delegate') { this.delegated.add(o.id); await this.delegate('opened', fk, o.id, n, oracleId, machine, sequence); continue; }
       const kline = { id: o.id, instance, focal: { machine, machineId: await this.machineId(machine), sequence },
         open: o.open, chain: o.chain, continues: o.continues, fedBy: o.fedBy };
       const f = await this.lifecycle('/klines/frames', { key: fk, kline, corpus: step.corpus }, key);
       if (typeof f.frameId !== 'string') { this.counts['errors']!++; continue; }
       this.klineFrames.set(o.id, f.frameId);
+      this.frameKeys.set(f.frameId, key);
       if (role === 'oracle') this.keyFrames.set(fk, f.frameId);
       this.counts['started']!++;
       this.last.push({ kline: o.id, key: fk, frameId: f.frameId, step: n });
       if (this.last.length > 64) this.last.shift();
     }
     if (role === 'oracle') await this.settlePending();
-    // A governed firing: each K-line that asserted it.
+    // A governed firing of a K-line this PE follows: recorded, and k0 resumed at
+    // the frame's first, with the key that opened it.
     for (const op of step.mergeBatch ?? []) {
       if (!op?.governance || typeof op.governance !== 'object') continue;
       for (const kid of op.klines ?? []) {
-        if (role === 'delegate') { if (this.delegated.has(kid)) await this.delegate('firing', '', kid, n, oracleId); continue; }
+        if (this.delegated.has(kid)) { if (role === 'delegate') await this.delegate('firing', '', kid, n, oracleId); continue; }
         const fid = this.klineFrames.get(kid);
         if (!fid) continue;
-        const fired = await this.lifecycle(`/klines/frames/${fid}/firings`, { step: n, op }, key);
+        const fkey = this.frameKeys.get(fid) ?? '';
+        const fired = await this.lifecycle(`/klines/frames/${fid}/firings`, { step: n, op }, fkey);
+        if (typeof fired.revision !== 'string') { this.refused('firing', fid, fired); continue; }
         // k0 is resumed once, at the frame's first firing; later firings are recorded only.
-        if (typeof fired.revision !== 'string' || fired.frame?.firings !== 1) continue;
-        const resumed = await this.lifecycle(`/frames/${fid}/continuations/k0/resume`, { generation: 1 }, key);
-        if (typeof resumed.outcome === 'string') this.counts['resumed']!++;
+        if (fired.frame?.firings !== 1) continue;
+        const resumed = await this.lifecycle(`/frames/${fid}/continuations/k0/resume`, { generation: 1 }, fkey);
+        if (typeof resumed.outcome === 'string') this.counts['resumed']!++; else this.refused('resume', fid, resumed);
       }
     }
-    if (role === 'delegate') { for (const c of klines.closed ?? []) this.delegated.delete(c.id); return; }
+    // A close of a K-line this PE follows, whatever the role is now.
     for (const c of klines.closed ?? []) {
+      if (this.delegated.delete(c.id)) continue;
       const fid = this.klineFrames.get(c.id);
       if (!fid) continue;
       this.klineFrames.delete(c.id);
+      const fkey = this.frameKeys.get(fid) ?? '';
+      this.frameKeys.delete(fid);
       const closed = await this.lifecycle(`/klines/frames/${fid}/close`, { outcome: c.outcome, reason: c.reason,
-        step: c.close?.step, difference: c.difference, subsumedBy: c.subsumedBy }, key);
-      if (typeof closed.outcome === 'string') this.counts['closed']!++;
+        step: c.close?.step, difference: c.difference, subsumedBy: c.subsumedBy }, fkey);
+      if (typeof closed.outcome === 'string') this.counts['closed']!++; else this.refused('close', fid, closed);
     }
   }
 
@@ -237,6 +267,7 @@ export class FrameStarter {
 
   /** GET /api/frames/started. */
   started(): any {
-    return { role: this.role, oracle: this.oracle || null, select: [...this.select], ...this.counts, pending: this.pending.length, last: [...this.last] };
+    return { role: this.role, oracle: this.oracle || null, select: [...this.select], ...this.counts, pending: this.pending.length,
+      queued: this.queued, open: this.klineFrames.size, last: [...this.last] };
   }
 }
