@@ -11,8 +11,9 @@ const rows = [
   { id: 'rust-1', runtime: 'rust', role: 'follower', supported: false },
 ];
 const getFrameStarters = vi.fn(async () => ({ instances: rows }));
-const setFrameStarter = vi.fn(async () => ({}));
-vi.mock('../../api', () => ({ api: { getFrameStarters: () => getFrameStarters(), setFrameStarter: (...a: unknown[]) => setFrameStarter(...a) } }));
+const setFrameStarter = vi.fn(async (_id: string, _role: string, _oracle: string | null) => ({}));
+vi.mock('../../api', () => ({ api: { getFrameStarters: () => getFrameStarters(),
+  setFrameStarter: (id: string, role: string, oracle: string | null) => setFrameStarter(id, role, oracle) } }));
 
 import { AgenticWorkflowSection } from '../AgenticWorkflowSection';
 
