@@ -43,7 +43,7 @@ describe('FrameStarter', () => {
   afterEach(() => { process.env = { ...env }; });
 
   it('refuses what it cannot do and changes nothing', async () => {
-    const s = new FrameStarter('http://re', fake());
+    const s = new FrameStarter('https://re.test', fake());
     await expect(s.set('on', undefined)).rejects.toMatchObject({ status: 400 });
     await expect(s.set('oracle', undefined)).rejects.toThrow('frameStarter oracle requires its key');
     await expect(s.set('delegate', undefined)).rejects.toThrow('a delegate needs frameOracle');
@@ -53,7 +53,7 @@ describe('FrameStarter', () => {
   });
 
   it('opens, fires once, resumes k0 and closes, with its sole-use key and the address from the file', async () => {
-    const s = new FrameStarter('http://re', fake());
+    const s = new FrameStarter('https://re.test', fake());
     await s.set('self', undefined);
     s.setSelect([{ machine: 'M' }]);
     const op = { machineName: 'M', governance: { contract: 'x' }, klines: [opened.id] };
@@ -73,7 +73,7 @@ describe('FrameStarter', () => {
   it('answers a delegate as pending until its own step opens the key (oracle)', async () => {
     const dir = process.env['RE_SECRETS_DIR']!;
     writeFileSync(join(dir, 'RealityEngine_CI', 'lifecycle-starter-shared.token'), 'shared\n');
-    const s = new FrameStarter('http://re', fake());
+    const s = new FrameStarter('https://re.test', fake());
     expect((await s.request({ event: 'opened', key: 'k' })).status).toBe(409);
     await s.set('oracle', undefined);
     s.setSelect([{ machine: 'M', sequence: 's1' }]);
@@ -87,7 +87,7 @@ describe('FrameStarter', () => {
   });
 
   it('frames nothing until selected, and a malformed selection changes nothing', async () => {
-    const s = new FrameStarter('http://re', fake());
+    const s = new FrameStarter('https://re.test', fake());
     await s.set('self', undefined);
     s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
     await s.drained();
@@ -97,7 +97,7 @@ describe('FrameStarter', () => {
   });
 
   it('follows an open frame to its close after the starter is switched off', async () => {
-    const s = new FrameStarter('http://re', fake());
+    const s = new FrameStarter('https://re.test', fake());
     await s.set('self', undefined);
     s.setSelect([{ machine: 'M' }]);
     s.enqueue(step(3, { klines: { opened: [opened], closed: [], sustainEnded: [] } }));
