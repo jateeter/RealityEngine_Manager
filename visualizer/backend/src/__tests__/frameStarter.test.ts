@@ -21,7 +21,7 @@ class Pe {
     };
   }
 }
-const inst = (id: string, runtime = 'cpp'): Instance => ({ id, runtime, re_url: 'http://re', pe_url: 'http://pe' });
+const inst = (id: string, runtime = 'cpp'): Instance => ({ id, runtime, re_url: 'https://re.test', pe_url: 'https://pe.test' });
 
 describe('frame starter (Settings › Agentic workflow)', () => {
   it('reads the role and counts back from the PE', async () => {
