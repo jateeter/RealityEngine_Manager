@@ -292,12 +292,11 @@ const triggerGraphQLEndpoint = process.env['TRIGGER_GRAPHQL_URL'] ?? `${localAIB
 
 // The binding cache (option A, RealityEngine_CI#972): one entry per machine a
 // governed merge entry has needed, filled on demand by GET /api/machines/:id
-// on the RE, never the corpus. It drops whole when the step's corpus
-// fingerprint moves. Epoch ms of the last fill; 0 = never (SURFACE_SPEC
-// "Trigger status": the machineCatalog* keys report the cache).
+// on the RE, never the corpus. Kept until invalidated per machine (mutation
+// swap or step.redeployed notice). Epoch ms of the last fill; 0 = never
+// (SURFACE_SPEC "Trigger status": the machineCatalog* keys report the cache).
 const machineCatalog = new Map<string, MachineRecord>();
 let machineCatalogRefreshedAt = 0;
-let machineCatalogFingerprint = '';
 // Machines whose fill failed this step: their drops are droppedCatalogCold.
 const machineCatalogFailed = new Set<string>();
 // The frame starter (SURFACE_SPEC "Frame starter", #972): its role at boot
@@ -320,10 +319,21 @@ if (process.env['PE_FRAME_STARTER']) {
 }
 
 async function fillMachineCatalog(step: any): Promise<void> {
-  const fingerprint = typeof step?.corpus?.fingerprint === 'string' ? step.corpus.fingerprint : '';
-  if (fingerprint && fingerprint !== machineCatalogFingerprint) {
-    machineCatalog.clear();
-    machineCatalogFingerprint = fingerprint;
+  const redeployedList = Array.isArray(step?.redeployed) ? step.redeployed : [];
+  if (redeployedList.length > 0) {
+    const names = new Set<string>();
+    for (const entry of redeployedList) {
+      if (typeof entry?.machine === 'string' && entry.machine) {
+        names.add(entry.machine);
+      }
+    }
+    if (names.size > 0) {
+      for (const [id, m] of machineCatalog.entries()) {
+        if (names.has(id) || (typeof m?.name === 'string' && names.has(m.name))) {
+          machineCatalog.delete(id);
+        }
+      }
+    }
   }
   machineCatalogFailed.clear();
   const wanted = new Set<string>();
