@@ -12,6 +12,7 @@ import { classifyMachine, DOMAINS, DOMAIN_ORDER } from '../components/machineDom
 import type { DomainId } from '../components/machineDomains';
 import { MqttPanel } from '../components/MqttPanel';
 import { LocalAIPanel } from '../localai/LocalAIPanel';
+import { A2AAsksPanel } from '../components/A2AAsksPanel';
 import { ViewNav } from '../components/ViewNav';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -676,7 +677,7 @@ export const PerceptualEngineView: React.FC = () => {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [autoIntervalMs, setAutoIntervalMs] = useState(1000);
   const [error, setError] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'vector' | 'mqtt' | 'localai'>('vector');
+  const [rightTab, setRightTab] = useState<'vector' | 'mqtt' | 'localai' | 'a2a'>('vector');
 
   const isAutoRunning = state?.auto?.running ?? false;
   const pollMs = isAutoRunning ? POLL_AUTO_MS : POLL_IDLE_MS;
@@ -969,7 +970,7 @@ export const PerceptualEngineView: React.FC = () => {
             display: 'flex', gap: 0, flexShrink: 0,
             borderBottom: '1px solid #1e293b', background: '#0b1220',
           }}>
-            {(['vector', 'mqtt', 'localai'] as const).map(tab => (
+            {(['vector', 'mqtt', 'localai', 'a2a'] as const).map(tab => (
               <button
                 key={tab}
                 onClick={() => setRightTab(tab)}
@@ -982,7 +983,7 @@ export const PerceptualEngineView: React.FC = () => {
                   cursor: 'pointer', marginBottom: -1,
                 }}
               >
-                {tab === 'vector' ? '⊞ Vector' : tab === 'mqtt' ? '⚡ MQTT' : '◎ localAI'}
+                {tab === 'vector' ? '⊞ Vector' : tab === 'mqtt' ? '⚡ MQTT' : tab === 'localai' ? '◎ localAI' : '◈ A2A Asks'}
               </button>
             ))}
           </div>
@@ -1006,8 +1007,10 @@ export const PerceptualEngineView: React.FC = () => {
               </>
             ) : rightTab === 'mqtt' ? (
               <MqttPanel />
-            ) : (
+            ) : rightTab === 'localai' ? (
               <LocalAIPanel />
+            ) : (
+              <A2AAsksPanel />
             )}
           </div>
         </div>
