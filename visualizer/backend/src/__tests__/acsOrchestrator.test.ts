@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import express from 'express';
+import { profileTlsFixture } from './support/profileTlsFixture.js';
 import {
   deriveAcsSessionKey,
   sha256Hex,
@@ -252,14 +253,11 @@ describe('OWASP ACS 3-Instance Quorum Orchestrator, Warm Pool & Verdict Resoluti
     app.use(express.json());
     mountAcsGuardian(app, { endpoint: ep, orchestrator: orch, useOrchestratorEvaluator: true });
 
-    const server = app.listen(0, '127.0.0.1');
-    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const fixture = await profileTlsFixture(app);
     try {
-      const addr = server.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      const base = `http://127.0.0.1:${port}`;
+      const base = fixture.base;
 
-      const hello = await fetch(`${base}/api/acs`, {
+      const hello = await fixture.fetch(`${base}/api/acs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -271,7 +269,7 @@ describe('OWASP ACS 3-Instance Quorum Orchestrator, Warm Pool & Verdict Resoluti
       });
       expect(hello.status).toBe(200);
 
-      const voteResp = await fetch(`${base}/api/acs`, {
+      const voteResp = await fixture.fetch(`${base}/api/acs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -293,16 +291,16 @@ describe('OWASP ACS 3-Instance Quorum Orchestrator, Warm Pool & Verdict Resoluti
         reason_code: 'engine_disagreement',
       });
 
-      const incResp = await fetch(`${base}/api/acs/incidents`);
+      const incResp = await fixture.fetch(`${base}/api/acs/incidents`);
       const incJson = (await incResp.json()) as { incidents: Array<{ kind: string }> };
       expect(incJson.incidents).toHaveLength(1);
       expect(incJson.incidents[0].kind).toBe('engine_disagreement');
 
-      const latResp = await fetch(`${base}/api/acs/latency`);
+      const latResp = await fixture.fetch(`${base}/api/acs/latency`);
       const latJson = (await latResp.json()) as { count: number };
       expect(latJson.count).toBe(1);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await fixture.close();
     }
   });
 });
