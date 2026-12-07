@@ -9,7 +9,7 @@ This repo contains the Manager UI/backend, Visualizer, and TypeScript Perception
 ## Development Rules
 
 - Keep active RE and PE endpoint selection aligned across backend proxy routes and frontend state.
-- Treat `perception-engine/backend/src/integrations`, `src/dispatch`, and `src/triggers` as contract code.
+- Treat `perception-engine/backend/src/integrations` (including K2 A2A Framework routes, `docs/A2A_FRAMEWORK.md`), `src/dispatch`, and `src/triggers` as contract code.
 - Keep frontend API helpers aligned with backend route changes.
 - Use `RE_REGISTRY_URL` for multi-engine behavior and explicit rate-limit env vars for e2e-scale runs.
 
