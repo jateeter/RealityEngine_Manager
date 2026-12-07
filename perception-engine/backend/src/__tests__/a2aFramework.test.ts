@@ -433,7 +433,7 @@ describe('A2AService K4-K6 and K9-K11 remainder', () => {
     const tlsSvc = new A2AService('inst-ts-tls', 3004, { RE_TLS: 'on' });
     const tlsFail = await tlsSvc.dispatchA2a({
       dispatchId: 'disp-tls-fail',
-      targetUrl: 'http://127.0.0.1:8090',
+      targetUrl: 'http://a2a-negative.invalid:8090', // insecure-transport: negative-test
     });
     expect(tlsFail['status']).toBe('failed');
     expect(String(tlsFail['error'] ?? '')).toContain('tls_profile_violation');
