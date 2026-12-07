@@ -5,7 +5,9 @@ import {
   generateMasterKey,
   sha256Jcs,
   signAcsEnvelope,
+  type ContextEntry,
 } from './crypto.js';
+import { extractKlineRef, mapAcsHookToIsre } from './isre-hooks.js';
 import {
   AcsDispositionEngine,
   type AcsAskRecord,
@@ -237,6 +239,26 @@ export class AcsGuardianEndpoint {
     return this.sessions.get(sessionId)?.auditChain.entries() ?? [];
   }
 
+  getAuditBundle(sessionId: string): {
+    sessionId: string;
+    headHash: string;
+    count: number;
+    verified: boolean;
+    errors: string[];
+    entries: readonly ContextEntry[];
+  } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const bundle = session.auditChain.exportBundle();
+    const errors = session.auditChain.verify(session.sessionKey);
+    return {
+      sessionId,
+      ...bundle,
+      verified: errors.length === 0,
+      errors,
+    };
+  }
+
   private signingKeyForParams(params: unknown): Buffer {
     const meta = isPlainObject(params) && isPlainObject(params['metadata'])
       ? params['metadata']
@@ -418,6 +440,7 @@ export class AcsGuardianEndpoint {
           timeout_config: timeoutConfig,
           startup_posture: 'refuse',
           policy_digest: this.policyDigest,
+          chain_hash: state.auditChain.headHash(),
         },
       },
     });
@@ -505,35 +528,49 @@ export class AcsGuardianEndpoint {
     }
 
     const requestHash = sha256Jcs(params);
+    const isreMapping = mapAcsHookToIsre(hook, params, sessionId, agentId);
+    const klineRef = extractKlineRef(params, sessionId, requestHash, this.guardianId);
     let proposal: AcsDecisionProposal;
-    try {
-      const timeoutMs = session.timeoutConfig.decision_timeout_ms;
-      const evalPromise = Promise.resolve(
-        this.evaluator({
-          hook,
-          sessionId,
-          agentId,
-          requestId,
-          timeoutConfig: session.timeoutConfig,
-          params,
-        }),
-      );
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('decision_timeout')), timeoutMs);
-      });
-      try {
-        proposal = await Promise.race([evalPromise, timeoutPromise]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    } catch (err) {
-      // Fail-closed per on_decision_failure: deny
+    if (
+      isreMapping.isreKind === 'source_verify_fold' &&
+      isreMapping.sourceVerification &&
+      !isreMapping.sourceVerification.verified
+    ) {
       proposal = {
         disposition: 'deny',
-        reason: `Fail-closed deny on evaluation failure: ${err instanceof Error ? err.message : String(err)}`,
-        reason_code: 'evaluation_failed',
+        reason: 'toolCallResult source verification failed before fold',
+        reason_code: 'source_verification_failed',
       };
+    } else {
+      try {
+        const timeoutMs = session.timeoutConfig.decision_timeout_ms;
+        const evalPromise = Promise.resolve(
+          this.evaluator({
+            hook,
+            sessionId,
+            agentId,
+            requestId,
+            timeoutConfig: session.timeoutConfig,
+            params,
+          }),
+        );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('decision_timeout')), timeoutMs);
+        });
+        try {
+          proposal = await Promise.race([evalPromise, timeoutPromise]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } catch (err) {
+        // Fail-closed per on_decision_failure: deny
+        proposal = {
+          disposition: 'deny',
+          reason: `Fail-closed deny on evaluation failure: ${err instanceof Error ? err.message : String(err)}`,
+          reason_code: 'evaluation_failed',
+        };
+      }
     }
 
     const normalized = this.dispositions.apply(sessionId, requestId, hook, proposal, agentId);
@@ -546,10 +583,13 @@ export class AcsGuardianEndpoint {
       reason: normalized.reason,
       policyDigest: this.policyDigest,
       clock,
+      klineRef,
       entry: {
         request_id: requestId,
         agent_id: agentId,
         reason_code: normalized.reason_code,
+        isre_mapping: isreMapping,
+        kline_ref: klineRef,
         ...(normalized.ask_id ? { ask_id: normalized.ask_id } : {}),
         ...(normalized.resolution_timeout_ms !== undefined
           ? { resolution_timeout_ms: normalized.resolution_timeout_ms, timeout_decision: 'deny' }
@@ -575,6 +615,8 @@ export class AcsGuardianEndpoint {
         chain_hash: auditEntry.chainHash,
         request_hash: auditEntry.requestHash,
         policy_digest: this.policyDigest,
+        isre_mapping: isreMapping,
+        kline_ref: klineRef,
         audit: auditEntry,
       },
     });

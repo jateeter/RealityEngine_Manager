@@ -144,6 +144,13 @@ export function verifyInstanceVerdict(
   return constantTimeHexEqual(signature, expected);
 }
 
+export interface KlineHeaderRef {
+  klineId: string;
+  windowId?: string;
+  headerHash?: string;
+  instanceUuid?: string;
+}
+
 export interface AcsClock {
   instance: string;
   lamport: number;
@@ -158,6 +165,7 @@ export interface ContextEntryInput {
   policyDigest: string;
   clock: AcsClock;
   entry: Record<string, unknown>;
+  klineRef?: KlineHeaderRef;
 }
 
 export interface ContextEntry extends ContextEntryInput {
@@ -186,6 +194,7 @@ export class AcsAuditChain {
       policyDigest: input.policyDigest,
       clock: input.clock,
       entry: input.entry,
+      ...(input.klineRef !== undefined ? { klineRef: input.klineRef } : {}),
     };
     const chainHash = sha256Jcs(body);
     const signature = hmacSha256Jcs(sessionKey, body);
@@ -202,6 +211,14 @@ export class AcsAuditChain {
 
   entries(): readonly ContextEntry[] {
     return this.items;
+  }
+
+  exportBundle(): { headHash: string; count: number; entries: readonly ContextEntry[] } {
+    return {
+      headHash: this.headHash(),
+      count: this.items.length,
+      entries: this.items,
+    };
   }
 
   verify(sessionKey: Buffer): string[] {
@@ -221,6 +238,7 @@ export class AcsAuditChain {
         policyDigest: rec.policyDigest,
         clock: rec.clock,
         entry: rec.entry,
+        ...(rec.klineRef !== undefined ? { klineRef: rec.klineRef } : {}),
       };
       if (!constantTimeHexEqual(rec.chainHash, sha256Jcs(unsigned))) {
         errors.push(`chainHash mismatch at seq ${i}`);
