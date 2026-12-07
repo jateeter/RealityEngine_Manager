@@ -73,5 +73,19 @@ export function mountAcsGuardian(
     res.json(orchestrator ? orchestrator.latencySnapshot() : null);
   });
 
+  app.get('/api/acs/audit/:sessionId', (req: Request, res: Response) => {
+    const sessionId = req.params['sessionId'];
+    if (typeof sessionId !== 'string' || !ID_RE.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid sessionId' });
+      return;
+    }
+    const bundle = endpoint.getAuditBundle(sessionId);
+    if (!bundle) {
+      res.status(404).json({ error: `Unknown ACS session: ${sessionId}` });
+      return;
+    }
+    res.json(bundle);
+  });
+
   return { endpoint, orchestrator };
 }
