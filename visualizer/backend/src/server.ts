@@ -19,6 +19,7 @@ import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { mountLocalAiPanel } from './localai/http.js';
+import { mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
@@ -1186,6 +1187,9 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 // localAI's RAG collections, its agent graph and the OpenClaw gateway's agents,
 // for the universe the instance registry describes.
 mountLocalAiPanel(app, () => registryServices);
+
+// ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#385–#388) ───────
+mountAcsGuardian(app);
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
