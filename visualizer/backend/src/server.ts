@@ -1188,8 +1188,8 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 // for the universe the instance registry describes.
 mountLocalAiPanel(app, () => registryServices);
 
-// ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#385–#388) ───────
-mountAcsGuardian(app);
+// ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#382–#388) ───────
+mountAcsGuardian(app, { instances: () => engineInstances });
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 

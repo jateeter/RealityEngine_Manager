@@ -1,21 +1,39 @@
 import type { Express, Request, Response } from 'express';
 import { ACS_ERROR_CODES, AcsGuardianEndpoint } from './endpoint.js';
+import {
+  AcsVoteOrchestrator,
+  evaluatorFromOrchestrator,
+  type QuorumEngineInstance,
+} from './orchestrator.js';
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export interface MountAcsOptions {
   endpoint?: AcsGuardianEndpoint;
+  orchestrator?: AcsVoteOrchestrator;
+  instances?: () => QuorumEngineInstance[];
+  useOrchestratorEvaluator?: boolean;
 }
 
 /**
- * Mounts the OWASP ACS v0.1.5 Guardian JSON-RPC 2.0 HTTP & ask management
- * routes onto the Visualizer backend Express app (#385–#388).
+ * Mounts the OWASP ACS v0.1.5 Guardian JSON-RPC 2.0 HTTP, ask resolution,
+ * parity incident, and latency routes onto Express (#382–#388).
  */
 export function mountAcsGuardian(
   app: Express,
   options: MountAcsOptions = {},
-): AcsGuardianEndpoint {
+): { endpoint: AcsGuardianEndpoint; orchestrator: AcsVoteOrchestrator | null } {
   const endpoint = options.endpoint ?? new AcsGuardianEndpoint();
+  const orchestrator =
+    options.orchestrator ??
+    (options.instances ? new AcsVoteOrchestrator({ instances: options.instances }) : null);
+
+  if (orchestrator) {
+    endpoint.setOrchestratorStatusProvider(() => orchestrator.statusJson());
+    if (options.useOrchestratorEvaluator) {
+      endpoint.setEvaluator(evaluatorFromOrchestrator(orchestrator));
+    }
+  }
 
   app.post('/api/acs', async (req: Request, res: Response) => {
     const reply = await endpoint.handleRpc(req.body);
@@ -47,5 +65,13 @@ export function mountAcsGuardian(
     res.status(result.status).json(result.body);
   });
 
-  return endpoint;
+  app.get('/api/acs/incidents', (_req: Request, res: Response) => {
+    res.json({ incidents: orchestrator ? orchestrator.listIncidents() : [] });
+  });
+
+  app.get('/api/acs/latency', (_req: Request, res: Response) => {
+    res.json(orchestrator ? orchestrator.latencySnapshot() : null);
+  });
+
+  return { endpoint, orchestrator };
 }

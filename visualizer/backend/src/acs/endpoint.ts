@@ -156,6 +156,7 @@ export class AcsGuardianEndpoint {
   private readonly sessions = new Map<string, SessionState>();
   private readonly requireIncomingSignature: boolean;
   private evaluator: HookEvaluator;
+  private orchestratorStatusProvider: (() => Record<string, unknown>) | null = null;
   private readonly now: () => number;
   private clockCounter = 0;
 
@@ -189,6 +190,10 @@ export class AcsGuardianEndpoint {
     this.evaluator = evaluator;
   }
 
+  setOrchestratorStatusProvider(provider: (() => Record<string, unknown>) | null): void {
+    this.orchestratorStatusProvider = provider;
+  }
+
   isReady(): boolean {
     return this.ready;
   }
@@ -212,6 +217,7 @@ export class AcsGuardianEndpoint {
       policy_digest: this.policyDigest,
       active_sessions: this.sessions.size,
       pending_asks: this.dispositions.listAsks('pending').length,
+      ...(this.orchestratorStatusProvider ? { orchestrator: this.orchestratorStatusProvider() } : {}),
       error_codes: ACS_ERROR_CODES,
     };
   }
