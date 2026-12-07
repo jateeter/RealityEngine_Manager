@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import express from 'express';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer, request } from 'node:https';
+import type { TLSSocket } from 'node:tls';
+import { serverOptions, profileGroups, PROFILE_SUITES } from '../laneTls.js';
 import { PassThrough } from 'node:stream';
 import { hkdfSync } from 'node:crypto';
 import {
@@ -330,7 +337,7 @@ describe('OWASP ACS v0.1.5 Guardian Protocol (#385-#388)', () => {
     expect(chain?.verify(deriveAcsSessionKey(masterKey, 'sess-d'))).toEqual([]);
   });
 
-  it('serves JSON-RPC over HTTP and stdio transports (#385)', async () => {
+  it('serves JSON-RPC over profile TLS and stdio transports (#385)', async () => {
     const nowMs = 1_765_060_300_000;
     const ep = new AcsGuardianEndpoint({ masterKey, now: () => nowMs });
 
@@ -354,25 +361,47 @@ describe('OWASP ACS v0.1.5 Guardian Protocol (#385-#388)', () => {
     expect(verifyAcsEnvelope(deriveAcsSessionKey(masterKey, 'sess-io'), joined[0])).toBe(true);
     expect((joined[1]['error'] as Record<string, unknown>)['code']).toBe(ACS_ERROR_CODES.PARSE_ERROR);
 
-    // Express HTTP mount
+    // Express mount over the canonical TLS profile, with a task-owned test CA.
     const app = express();
     app.use(express.json());
     mountAcsGuardian(app, { endpoint: ep });
-    const server = app.listen(0, '127.0.0.1');
-    await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+    const dir = mkdtempSync(join(tmpdir(), 're-acs-tls-'));
+    const file = (name: string) => join(dir, name);
+    const openssl = ['/opt/homebrew/opt/openssl@3.5/bin/openssl', '/opt/homebrew/opt/openssl@3/bin/openssl'].find(existsSync) ?? 'openssl';
+    const run = (...args: string[]) => execFileSync(openssl, args, { cwd: dir, stdio: 'pipe' });
+    let server: ReturnType<typeof createServer> | undefined;
     try {
-      const addr = server.address();
+      run('req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384', '-nodes', '-sha384', '-days', '1', '-subj', '/CN=acs-fixture-ca', '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign', '-keyout', 'ca.key', '-out', 'ca.crt');
+      run('req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384', '-nodes', '-subj', '/CN=acs-fixture', '-keyout', 'leaf.key', '-out', 'leaf.csr');
+      writeFileSync(file('leaf.ext'), 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=critical,digitalSignature\n');
+      run('x509', '-req', '-sha384', '-days', '1', '-in', 'leaf.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-extfile', 'leaf.ext', '-out', 'leaf.crt');
+      const settings = { cert: file('leaf.crt'), key: file('leaf.key'), ca: file('ca.crt') };
+      const listener = createServer(serverOptions(settings, 'required'), app);
+      server = listener;
+      await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+      const addr = listener.address();
       const port = typeof addr === 'object' && addr ? addr.port : 0;
-      const pingResp = await fetch(`http://127.0.0.1:${port}/api/acs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 'http-p', method: 'system/ping', params: { session_id: 'sess-io' } }),
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 'http-p', method: 'system/ping', params: { session_id: 'sess-io' } });
+      const reply = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = request(`https://127.0.0.1:${port}/api/acs`, {
+          method: 'POST', ca: readFileSync(settings.ca), cert: readFileSync(settings.cert), key: readFileSync(settings.key),
+          minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ciphers: PROFILE_SUITES, ecdhCurve: profileGroups(),
+          headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+        }, (response) => {
+          expect((response.socket as TLSSocket).getProtocol()).toBe('TLSv1.3');
+          expect(PROFILE_SUITES.split(':')).toContain((response.socket as TLSSocket).getCipher().name);
+          let raw = ''; response.setEncoding('utf8');
+          response.on('data', (chunk: string) => { raw += chunk; });
+          response.on('end', () => resolve({ status: response.statusCode ?? 0, body: raw }));
+        });
+        req.on('error', reject); req.setTimeout(4000, () => req.destroy(new Error('ACS fixture request timed out'))); req.end(body);
       });
-      expect(pingResp.status).toBe(200);
-      const pingJson = (await pingResp.json()) as Record<string, unknown>;
+      expect(reply.status).toBe(200);
+      const pingJson = JSON.parse(reply.body) as Record<string, unknown>;
       expect(verifyAcsEnvelope(deriveAcsSessionKey(masterKey, 'sess-io'), pingJson)).toBe(true);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
