@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import express from 'express';
-import { createServer, type Server } from 'node:http';
 import {
   AcsAuditChain,
   GENESIS_PREV_HASH,
@@ -9,21 +8,7 @@ import {
 } from '../acs/crypto.js';
 import { ACS_VERSION, AcsGuardianEndpoint } from '../acs/endpoint.js';
 import { mountAcsGuardian } from '../acs/http.js';
-
-async function withServer(
-  app: express.Express,
-  fn: (baseUrl: string) => Promise<void>,
-): Promise<void> {
-  const srv: Server = createServer(app);
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
-  const addr = srv.address();
-  const port = typeof addr === 'object' && addr ? addr.port : 0;
-  try {
-    await fn(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve) => srv.close(() => resolve()));
-  }
-}
+import { profileTlsFixture } from './support/profileTlsFixture.js';
 
 describe('ACS ContextEntry K-line chain & ISRE hook mappings (CI#930, CI#931)', () => {
   const masterKey = Buffer.alloc(32, 0x42);
@@ -209,11 +194,12 @@ describe('ACS ContextEntry K-line chain & ISRE hook mappings (CI#930, CI#931)', 
       },
     });
 
-    await withServer(app, async (baseUrl) => {
-      const missing = await fetch(`${baseUrl}/api/acs/audit/no-such-session`);
+    const fixture = await profileTlsFixture(app);
+    try {
+      const missing = await fixture.fetch(`${fixture.base}/api/acs/audit/no-such-session`);
       expect(missing.status).toBe(404);
 
-      const found = await fetch(`${baseUrl}/api/acs/audit/sess-http-audit`);
+      const found = await fixture.fetch(`${fixture.base}/api/acs/audit/sess-http-audit`);
       expect(found.status).toBe(200);
       const foundJson = (await found.json()) as Record<string, unknown>;
       expect(foundJson).toMatchObject({
@@ -221,6 +207,8 @@ describe('ACS ContextEntry K-line chain & ISRE hook mappings (CI#930, CI#931)', 
         count: 1,
         verified: true,
       });
-    });
+    } finally {
+      await fixture.close();
+    }
   });
 });
