@@ -5,6 +5,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import cors from 'cors';
 import axios from 'axios';
+import { A2AService } from './integrations/a2aFramework.js';
 import { causedBy, clockMiddleware, installClockInterceptors, peClock } from './participantClock.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createHttpServer } from 'http';
@@ -1283,8 +1284,48 @@ app.get('/api/state', (_req: Request, res: Response) => {
 // Wire-compatible with RealityEngine_CPP `integration_status()`.  See
 // docs/INTEGRATION_ROADMAP.md §Phase 0 for the response shape and
 // Appendix A for the cross-engine contract.
+const a2aService = new A2AService(peClock.instance, PORT);
+
+function updateDispatchStatusFromA2A(dispatchId: string, status: string): void {
+  const updated = dispatchLedger.update(dispatchId, { status });
+  if (updated) broadcast(dispatchLedger.toUpdatedEvent(updated));
+}
+
 app.get('/api/integrations/status', (_req: Request, res: Response) => {
   res.json(integrationStatus(integrationRegistry));
+});
+
+app.get('/.well-known/agent-card.json', (req: Request, res: Response) => {
+  const host = req.header('host');
+  const baseUrl = host ? `https://${host}` : undefined;
+  res.json(a2aService.agentCard(baseUrl));
+});
+
+app.post('/a2a', (req: Request, res: Response) => {
+  const headersLower: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    headersLower[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : v;
+  }
+  const [status, body] = a2aService.handleRpc(headersLower, req.body, updateDispatchStatusFromA2A);
+  res.status(status).json(body);
+});
+
+app.get('/api/integrations/a2a/status', (_req: Request, res: Response) => {
+  res.json(a2aService.statusJson());
+});
+
+app.get('/api/integrations/a2a/asks', (req: Request, res: Response) => {
+  const statusFilter = typeof req.query['status'] === 'string' ? req.query['status'] : undefined;
+  res.json(a2aService.listAsks(statusFilter));
+});
+
+app.post('/api/integrations/a2a/asks/:id', (req: Request, res: Response) => {
+  const [status, body] = a2aService.resolveAsk(
+    pathParam(req, 'id'),
+    req.body,
+    updateDispatchStatusFromA2A,
+  );
+  res.status(status).json(body);
 });
 
 // Trigger dispatcher status (Phase 2) — counters and config.  Wire-

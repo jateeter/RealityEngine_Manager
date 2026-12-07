@@ -64,7 +64,7 @@ Use TypeScript language server in each Node/React subproject. Open the relevant 
 
 - The Playwright report and test-results directories are generated artifacts. They may be staged only when the user explicitly asks.
 - Treat `perception-engine/backend/src/dispatch` as an audit surface; ledger changes need tests.
-- Treat `perception-engine/backend/src/integrations` and `src/triggers` as cross-system contract code.
+- Treat `perception-engine/backend/src/integrations` (including K2 A2A routes, `docs/A2A_FRAMEWORK.md`) and `src/triggers` as cross-system contract code.
 - Keep frontend API helpers aligned with backend proxy additions.
 
 ## Lane TLS
