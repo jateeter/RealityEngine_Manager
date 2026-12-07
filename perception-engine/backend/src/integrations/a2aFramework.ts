@@ -8,6 +8,9 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { agentFor as laneAgentFor } from '../laneTls.js';
 
 export const RE_A2A_VERSION = 're-a2a-v0.1';
 export const A2A_VERSION = '1.0.1';
@@ -39,6 +42,13 @@ const HOOK_ALLOWED_DISPOSITIONS: Record<string, Set<string>> = {
   'steps/memoryStore': new Set(['allow', 'deny']),
   'steps/turnEnd': new Set(['allow']),
   'steps/sessionEnd': new Set(['allow']),
+  'protocols/MCP/initialize': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/resources/list': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/resources/read': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/prompts/list': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/prompts/get': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/notifications/resources/updated': new Set(['allow', 'deny', 'ask']),
+  'protocols/MCP/notifications/progress': new Set(['allow', 'deny', 'ask']),
 };
 
 const IMMUTABLE_MODIFY_PREFIXES = new Set([
@@ -594,6 +604,12 @@ export function defaultPolicy(): Record<string, unknown> {
         when: { field: 'extension.dispatch.requiresApproval', op: 'eq', value: true },
         then: { disposition: 'ask', reason: 'requires-distinct-approver' },
       },
+      {
+        id: 'ask-trigger-approval',
+        hook: 'steps/agentTrigger',
+        when: { field: 'extension.dispatch.requiresApproval', op: 'eq', value: true },
+        then: { disposition: 'ask', reason: 'requires-distinct-approver' },
+      },
     ],
   };
 }
@@ -601,13 +617,28 @@ export function defaultPolicy(): Record<string, unknown> {
 // ── In-Process K2 A2A Service ───────────────────────────────────────────────
 
 export type DispatchStatusCallback = (dispatchId: string, status: string) => void;
+export type CommitIngressCallback = (
+  values: Record<string, unknown>,
+  extension: Record<string, unknown>,
+) => void;
+export type A2ATransport = (
+  url: string,
+  headers: Record<string, string>,
+  rpc: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+export type McpExecutor = (
+  method: string,
+  params: Record<string, unknown>,
+) => Record<string, unknown>;
 
 export class A2AService {
   readonly instanceUuid: string;
   readonly listenPort: number;
+  private readonly env: Record<string, string | undefined>;
   private enabled = true;
   private directoryPath = 'config/integrations.json';
   private directoryAgentCount = 0;
+  private directoryAgents = new Map<string, Record<string, unknown>>();
   private policy: Record<string, unknown> | null = null;
   private policyDigestStr: string | null = null;
   private policyError: string | null = null;
@@ -619,6 +650,13 @@ export class A2AService {
   private tasks = new Map<string, Record<string, unknown>>();
   private taskOrder: string[] = [];
   private sequenceCounter = 0;
+  private dispatchesTotal = 0;
+  private dispatchesDelivered = 0;
+  private dispatchesParked = 0;
+  private dispatchesFailed = 0;
+  private ingressTotal = 0;
+  private ingressCommitted = 0;
+  private mcpCallsTotal = 0;
 
   constructor(
     instanceUuid: string,
@@ -627,13 +665,14 @@ export class A2AService {
   ) {
     this.instanceUuid = instanceUuid;
     this.listenPort = listenPort;
+    this.env = env;
     const en = (env['RE_A2A_ENABLED'] ?? 'true').toLowerCase();
     if (en === 'false' || en === '0' || en === 'off' || en === 'no') {
       this.enabled = false;
     }
     this.masterKey = this.loadMasterKey(env);
     this.loadPolicyFromEnv(env);
-    this.loadDirectory(env);
+    this.loadDirectory(undefined, env);
   }
 
   private loadMasterKey(env: Record<string, string | undefined>): Buffer {
@@ -680,24 +719,67 @@ export class A2AService {
     }
   }
 
-  private loadDirectory(env: Record<string, string | undefined>): void {
-    this.directoryPath =
-      env['RE_A2A_DIRECTORY_PATH'] ||
-      env['INTEGRATIONS_CONFIG'] ||
-      'config/integrations.json';
+  loadDirectory(overridePath?: string, envOverride?: Record<string, string | undefined>): void {
+    const env = envOverride ?? this.env;
+    if (overridePath && overridePath.length > 0) {
+      this.directoryPath = overridePath;
+    } else {
+      this.directoryPath =
+        env['RE_A2A_DIRECTORY_PATH'] ||
+        env['INTEGRATIONS_CONFIG'] ||
+        'config/integrations.json';
+    }
+    this.directoryAgents.clear();
     this.directoryAgentCount = 0;
     try {
       if (!existsSync(this.directoryPath)) return;
       const doc = JSON.parse(readFileSync(this.directoryPath, 'utf8')) as Record<string, unknown>;
-      const agents = doc['a2aAgents'];
-      if (isPlainObject(agents)) this.directoryAgentCount = Object.keys(agents).length;
-      else if (Array.isArray(agents)) this.directoryAgentCount = agents.length;
-      else if (Array.isArray(doc['integrations'])) {
-        this.directoryAgentCount = doc['integrations'].length;
+      const a2aSection = doc['a2a'];
+      if (isPlainObject(a2aSection) && isPlainObject(a2aSection['agents'])) {
+        for (const [k, v] of Object.entries(a2aSection['agents'])) {
+          if (k && isPlainObject(v)) this.directoryAgents.set(k, v);
+        }
       }
+      const agents = doc['a2aAgents'];
+      if (isPlainObject(agents)) {
+        for (const [k, v] of Object.entries(agents)) {
+          if (k && isPlainObject(v) && !this.directoryAgents.has(k)) {
+            this.directoryAgents.set(k, v);
+          }
+        }
+      } else if (Array.isArray(agents)) {
+        for (const item of agents) {
+          if (!isPlainObject(item)) continue;
+          const key = String(item['agentId'] ?? item['id'] ?? item['name'] ?? '');
+          if (key && !this.directoryAgents.has(key)) this.directoryAgents.set(key, item);
+        }
+      }
+      if (Array.isArray(doc['integrations'])) {
+        for (const item of doc['integrations']) {
+          if (!isPlainObject(item)) continue;
+          const typ = typeof item['type'] === 'string' ? item['type'] : '';
+          const proto = typeof item['protocol'] === 'string' ? item['protocol'] : '';
+          const a2aBlock = isPlainObject(item['a2a']) ? item['a2a'] : null;
+          const key = String(
+            item['a2aAgentId'] ?? item['agentId'] ?? item['id'] ?? item['name'] ?? '',
+          );
+          if (key && (typ === 'a2a' || proto === 'a2a' || a2aBlock !== null)) {
+            if (!this.directoryAgents.has(key)) {
+              this.directoryAgents.set(key, a2aBlock ?? item);
+            }
+          }
+        }
+      }
+      this.directoryAgentCount = this.directoryAgents.size;
     } catch {
       this.directoryAgentCount = 0;
     }
+  }
+
+  resolveAgent(agentId: string): Record<string, unknown> | null {
+    if (!agentId) return null;
+    const found = this.directoryAgents.get(agentId);
+    return found ? ({ ...found } as Record<string, unknown>) : null;
   }
 
   setPolicy(policy: Record<string, unknown>): void {
@@ -756,8 +838,25 @@ export class A2AService {
       directory: {
         path: this.directoryPath,
         agentCount: this.directoryAgentCount,
+        agents: Array.from(this.directoryAgents.keys()),
       },
       openSessions: this.sessionChains.size,
+      telemetry: {
+        dispatchesTotal: this.dispatchesTotal,
+        dispatchesDelivered: this.dispatchesDelivered,
+        dispatchesParked: this.dispatchesParked,
+        dispatchesFailed: this.dispatchesFailed,
+        ingressTotal: this.ingressTotal,
+        ingressCommitted: this.ingressCommitted,
+        mcpCallsTotal: this.mcpCallsTotal,
+      },
+      agbom: {
+        reA2aVersion: RE_A2A_VERSION,
+        a2aVersion: A2A_VERSION,
+        acsVersion: ACS_VERSION,
+        mcpWrapped: true,
+        tlsProfile: 'TLSv1.3',
+      },
       instanceUuid: this.instanceUuid,
     };
   }
@@ -868,6 +967,7 @@ export class A2AService {
 
     const sessionId = String(ask['sessionId'] ?? '');
     const dispatchId = String(ask['dispatchId'] ?? '');
+    this.ingressTotal += 1;
     const seq = ++this.sequenceCounter;
     const clock = { instance: this.instanceUuid, lamport: seq, step: seq };
     this.appendSessionAudit(
@@ -891,19 +991,415 @@ export class A2AService {
     return [200, { success: true, ask: updated }];
   }
 
+  private validateFrameProfile(ext: Record<string, unknown>): string | null {
+    const profileVal = ext['profile'];
+    const hasFrameProfile =
+      profileVal === 'frame' ||
+      (Array.isArray(profileVal) && profileVal.some((p) => p === 'frame'));
+    if (!hasFrameProfile && !('frame' in ext)) return null;
+    const frame = ext['frame'];
+    if (!isPlainObject(frame)) {
+      return 'frame extension profile requires extension.frame object';
+    }
+    const assetId = typeof frame['assetId'] === 'string' ? frame['assetId'] : '';
+    const cont = isPlainObject(frame['continuation']) ? frame['continuation'] : {};
+    const contId = typeof cont['continuationId'] === 'string' ? cont['continuationId'] : '';
+    if (!assetId || !contId) {
+      return 'frame extension profile requires frame.assetId and frame.continuation.continuationId';
+    }
+    return null;
+  }
+
+  private extractCommitValues(msg: Record<string, unknown>): Record<string, unknown> | null {
+    const parts = msg['parts'];
+    if (!Array.isArray(parts)) return null;
+    for (const part of parts) {
+      if (!isPlainObject(part)) continue;
+      const data = part['data'];
+      if (!isPlainObject(data)) continue;
+      if (isPlainObject(data['values'])) {
+        return data['values'];
+      }
+    }
+    return null;
+  }
+
+  private envValue(name: string): string {
+    return (this.env[name] ?? process.env[name] ?? '').trim();
+  }
+
+  private tlsProfileActive(): boolean {
+    return (
+      this.envValue('RE_TLS').toLowerCase() === 'on' ||
+      this.envValue('RE_TLS_CA').length > 0 ||
+      this.envValue('RE_TLS_CERT').length > 0
+    );
+  }
+
+  private async defaultHttpTransport(
+    targetUrl: string,
+    headers: Record<string, string>,
+    rpc: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const parsedUrl = new URL(targetUrl);
+    const payload = Buffer.from(JSON.stringify(rpc), 'utf8');
+    const isHttps = parsedUrl.protocol === 'https:';
+    const caPath = this.envValue('RE_TLS_CA');
+    const certPath = this.envValue('RE_TLS_CERT');
+    const keyPath = this.envValue('RE_TLS_KEY');
+
+    let agent = isHttps ? laneAgentFor(parsedUrl) : undefined;
+    const reqFn = isHttps ? httpsRequest : httpRequest;
+
+    return await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const opts: Record<string, unknown> = {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': String(payload.length),
+          ...headers,
+        },
+        timeout: 15_000,
+      };
+      if (agent) {
+        opts['agent'] = agent;
+      } else if (isHttps && (caPath || certPath)) {
+        opts['minVersion'] = 'TLSv1.3';
+        if (caPath && existsSync(caPath)) opts['ca'] = readFileSync(caPath);
+        if (certPath && existsSync(certPath)) opts['cert'] = readFileSync(certPath);
+        if (keyPath && existsSync(keyPath)) opts['key'] = readFileSync(keyPath);
+      } else if (isHttps) {
+        opts['minVersion'] = 'TLSv1.3';
+      }
+
+      const req = reqFn(parsedUrl, opts, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8').trim();
+          const code = res.statusCode ?? 0;
+          if (!text) {
+            resolve(
+              code >= 400
+                ? { error: { code: -32000, message: `HTTP ${code}` } }
+                : {},
+            );
+            return;
+          }
+          try {
+            const doc = JSON.parse(text) as Record<string, unknown>;
+            if (code >= 400 && !isPlainObject(doc['error'])) {
+              resolve({ error: { code: -32000, message: `HTTP ${code}`, data: doc } });
+            } else {
+              resolve(doc);
+            }
+          } catch {
+            resolve(
+              code >= 400
+                ? { error: { code: -32000, message: `HTTP ${code}: ${text}` } }
+                : { raw: text },
+            );
+          }
+        });
+      });
+      req.on('error', reject);
+      req.on('timeout', () => {
+        req.destroy(new Error('A2A dispatch timeout'));
+      });
+      req.write(payload);
+      req.end();
+    });
+  }
+
+  async dispatchA2a(
+    request: Record<string, unknown>,
+    onDispatchStatus?: DispatchStatusCallback,
+    transport?: A2ATransport,
+  ): Promise<Record<string, unknown>> {
+    this.dispatchesTotal += 1;
+    if (!isPlainObject(request)) {
+      this.dispatchesFailed += 1;
+      return { status: 'failed', error: 'dispatch request must be a JSON object' };
+    }
+    const agentId = typeof request['agentId'] === 'string' ? request['agentId'] : '';
+    const reqUrl =
+      (typeof request['targetUrl'] === 'string' && request['targetUrl']) ||
+      (typeof request['url'] === 'string' && request['url']) ||
+      '';
+    const skill =
+      typeof request['skill'] === 'string' && request['skill']
+        ? request['skill']
+        : 'perception-dispatch';
+    const sessionId =
+      (typeof request['contextId'] === 'string' && request['contextId']) ||
+      (typeof request['sessionId'] === 'string' && request['sessionId']) ||
+      'default';
+    const preparer =
+      typeof request['preparer'] === 'string' && request['preparer']
+        ? request['preparer']
+        : this.instanceUuid;
+    const requiresApproval = request['requiresApproval'] === true;
+    const attempt =
+      typeof request['attempt'] === 'number' && request['attempt'] > 0 ? request['attempt'] : 1;
+
+    const agentMeta = agentId ? this.resolveAgent(agentId) : null;
+    const targetUrl = reqUrl || (agentMeta && typeof agentMeta['url'] === 'string' ? agentMeta['url'] : '');
+
+    const seq = ++this.sequenceCounter;
+    const dispatchId =
+      typeof request['dispatchId'] === 'string' && request['dispatchId']
+        ? request['dispatchId']
+        : `disp-${seq}`;
+    const now = Date.now();
+    const clock = { instance: this.instanceUuid, lamport: seq, step: seq };
+    const extDisp: Record<string, unknown> = {
+      dispatchId,
+      preparer,
+      requiresApproval,
+      agentId,
+      skill,
+      instanceUuid: this.instanceUuid,
+    };
+    const evalPayload: Record<string, unknown> = {
+      request: {
+        requestId: `trig-${dispatchId}-${attempt}`,
+        sessionId,
+        nonce: typeof request['nonce'] === 'string' ? request['nonce'] : '',
+        timestampMs: now,
+      },
+      caller: isPlainObject(request['caller']) ? request['caller'] : { service: 'perception-engine' },
+      extension: { dispatch: extDisp },
+    };
+
+    const evalRes = evaluatePolicy(this.policy, 'steps/agentTrigger', evalPayload, {
+      clock,
+      nowMs: now,
+    });
+    const decision = evalRes.decision;
+    const auditEntry = this.appendSessionAudit(
+      sessionId,
+      'steps/agentTrigger',
+      evalPayload,
+      decision,
+      clock,
+    );
+    const disposition = String(decision['disposition'] ?? 'deny');
+
+    if (disposition === 'ask') {
+      const askId = `ask-${seq}`;
+      this.asks.set(askId, {
+        askId,
+        dispatchId,
+        sessionId,
+        hook: 'steps/agentTrigger',
+        reason: String(decision['reason'] ?? ''),
+        requestHash: auditEntry.requestHash,
+        policyDigest: decision['policyDigest'],
+        preparer,
+        status: 'pending',
+      });
+      this.askOrder.push(askId);
+      while (this.askOrder.length > 256) {
+        const old = this.askOrder.shift();
+        if (old) this.asks.delete(old);
+      }
+      this.dispatchesParked += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'parked');
+      return { status: 'parked', dispatchId, askId, decision, audit: auditEntry };
+    }
+    if (disposition === 'defer') {
+      this.dispatchesParked += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'parked');
+      return { status: 'parked', dispatchId, decision, audit: auditEntry };
+    }
+    if (disposition === 'deny') {
+      this.dispatchesFailed += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'failed');
+      return { status: 'failed', dispatchId, error: 'policy_denied', decision, audit: auditEntry };
+    }
+
+    if (!targetUrl) {
+      this.dispatchesFailed += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'failed');
+      return { status: 'failed', dispatchId, error: 'missing_target_url', audit: auditEntry };
+    }
+
+    const agentMtls = agentMeta?.['mtls'] === true;
+    const tlsRequired = this.tlsProfileActive() || agentMtls;
+    if (tlsRequired && !targetUrl.toLowerCase().startsWith('https://')) {
+      this.dispatchesFailed += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'failed');
+      return {
+        status: 'failed',
+        dispatchId,
+        error: 'tls_profile_violation: HTTPS required when RE_TLS=on or mtls=true',
+        audit: auditEntry,
+      };
+    }
+    if (!transport && tlsRequired && this.envValue('RE_TLS').toLowerCase() === 'on') {
+      const ca = this.envValue('RE_TLS_CA');
+      const cert = this.envValue('RE_TLS_CERT');
+      const key = this.envValue('RE_TLS_KEY');
+      if (!ca || !cert || !key || !existsSync(ca) || !existsSync(cert) || !existsSync(key)) {
+        this.dispatchesFailed += 1;
+        if (onDispatchStatus) onDispatchStatus(dispatchId, 'failed');
+        return {
+          status: 'failed',
+          dispatchId,
+          error: 'tls_profile_violation: missing mTLS CA/cert/key under RE_TLS=on',
+          audit: auditEntry,
+        };
+      }
+    }
+
+    const messageId = `re:${this.instanceUuid}:${dispatchId}:${attempt}`;
+    const parts = Array.isArray(request['parts'])
+      ? request['parts']
+      : 'payload' in request && request['payload'] !== undefined
+        ? [{ data: request['payload'] }]
+        : [];
+    const rpc: Record<string, unknown> = {
+      jsonrpc: '2.0',
+      id: messageId,
+      method: 'message/send',
+      params: {
+        message: {
+          messageId,
+          contextId: sessionId,
+          role: 'user',
+          parts,
+          metadata: {
+            [RE_EXTENSION_URI]: {
+              dispatch: {
+                dispatchId,
+                preparer,
+                instanceUuid: this.instanceUuid,
+                agentId,
+                skill,
+              },
+              context: { scope: 'dispatch', contextId: sessionId },
+            },
+          },
+        },
+      },
+    };
+    const headers = { 'A2A-Version': '1.0', 'A2A-Extensions': RE_EXTENSION_URI };
+    const txFn = transport ?? this.defaultHttpTransport.bind(this);
+
+    let respJson: Record<string, unknown>;
+    try {
+      respJson = await txFn(targetUrl, headers, rpc);
+    } catch (err) {
+      this.dispatchesFailed += 1;
+      if (onDispatchStatus) onDispatchStatus(dispatchId, 'failed');
+      return {
+        status: 'failed',
+        dispatchId,
+        messageId,
+        targetUrl,
+        error: `transport_error: ${err instanceof Error ? err.message : String(err)}`,
+        audit: auditEntry,
+      };
+    }
+
+    const hasRpcErr = isPlainObject(respJson['error']);
+    const resObj = isPlainObject(respJson['result']) ? respJson['result'] : {};
+    const taskObj = isPlainObject(resObj['task']) ? resObj['task'] : resObj;
+    const statusObj = isPlainObject(taskObj['status']) ? taskObj['status'] : {};
+    const stateStr = typeof statusObj['state'] === 'string' ? statusObj['state'] : '';
+
+    let mappedStatus = 'delivered';
+    if (
+      hasRpcErr ||
+      stateStr === 'TASK_STATE_FAILED' ||
+      stateStr === 'TASK_STATE_CANCELED' ||
+      stateStr === 'TASK_STATE_REJECTED'
+    ) {
+      mappedStatus = 'failed';
+      this.dispatchesFailed += 1;
+    } else if (stateStr === 'TASK_STATE_INPUT_REQUIRED' || stateStr === 'TASK_STATE_AUTH_REQUIRED') {
+      mappedStatus = 'parked';
+      this.dispatchesParked += 1;
+    } else {
+      this.dispatchesDelivered += 1;
+    }
+
+    const s2 = ++this.sequenceCounter;
+    const clock2 = { instance: this.instanceUuid, lamport: s2, step: s2 };
+    const deliveryAudit = this.appendSessionAudit(
+      sessionId,
+      'steps/dispatchDelivery',
+      rpc,
+      {
+        hook: 'steps/dispatchDelivery',
+        disposition: mappedStatus === 'failed' ? 'deny' : 'allow',
+        reason: mappedStatus,
+        policyDigest: this.policyDigestStr ?? GENESIS_PREV_HASH,
+        requestId: messageId,
+        sessionId,
+        clock: clock2,
+      },
+      clock2,
+    );
+    if (onDispatchStatus) onDispatchStatus(dispatchId, mappedStatus);
+    return {
+      status: mappedStatus,
+      dispatchId,
+      messageId,
+      targetUrl,
+      response: respJson,
+      audit: deliveryAudit,
+    };
+  }
+
+  wrapMcpCall(
+    sessionId: string,
+    mcpMethod: string,
+    params: Record<string, unknown> = {},
+    executor?: McpExecutor,
+  ): Record<string, unknown> {
+    const hook = mcpMethod.startsWith('protocols/MCP/') ? mcpMethod : `protocols/MCP/${mcpMethod}`;
+    const effSession = sessionId || 'default';
+    this.mcpCallsTotal += 1;
+    const seq = ++this.sequenceCounter;
+    const now = Date.now();
+    const clock = { instance: this.instanceUuid, lamport: seq, step: seq };
+    const evalPayload = {
+      request: { requestId: `mcp-${seq}`, sessionId: effSession, timestampMs: now },
+      extension: { mcp: { method: mcpMethod, params } },
+    };
+    const evalRes = evaluatePolicy(this.policy, hook, evalPayload, { clock, nowMs: now });
+    const decision = evalRes.decision;
+    const auditEntry = this.appendSessionAudit(effSession, hook, evalPayload, decision, clock);
+    if (decision['disposition'] !== 'allow') {
+      return { allowed: false, hook, decision, audit: auditEntry };
+    }
+    const execRes = executor ? executor(mcpMethod, params) : { method: mcpMethod, ok: true };
+    return { allowed: true, hook, decision, audit: auditEntry, result: execRes };
+  }
+
   handleRpc(
     headersLower: Record<string, string | undefined>,
     body: unknown,
     onDispatchStatus?: DispatchStatusCallback,
+    onCommitIngress?: CommitIngressCallback,
   ): [number, Record<string, unknown>] {
     if (!isPlainObject(body)) {
       return [400, this.jsonRpcError(null, -32600, 'Invalid JSON-RPC request object')];
     }
     const rpcId = 'id' in body ? body['id'] : null;
-    const method = typeof body['method'] === 'string' ? body['method'] : '';
-    if (body['jsonrpc'] !== '2.0' || !method) {
+    const rawMethod = typeof body['method'] === 'string' ? body['method'] : '';
+    if (body['jsonrpc'] !== '2.0' || !rawMethod) {
       return [400, this.jsonRpcError(rpcId, -32600, "Invalid Request: expected jsonrpc '2.0' and method")];
     }
+    const method =
+      rawMethod === 'SendMessage'
+        ? 'message/send'
+        : rawMethod === 'GetTask'
+          ? 'tasks/get'
+          : rawMethod === 'CancelTask'
+            ? 'tasks/cancel'
+            : rawMethod;
 
     const ver = headersLower['a2a-version'];
     if (ver !== undefined && ver !== '1.0' && ver !== A2A_VERSION) {
@@ -960,6 +1456,10 @@ export class A2AService {
     if (this.containsForbiddenTokenKey(ext)) {
       return [400, this.jsonRpcError(rpcId, -32602, 'token_in_extension_forbidden')];
     }
+    const frameErr = this.validateFrameProfile(ext);
+    if (frameErr) {
+      return [400, this.jsonRpcError(rpcId, -32602, frameErr)];
+    }
 
     const extCtx = isPlainObject(ext['context']) ? ext['context'] : {};
     const extDisp = isPlainObject(ext['dispatch']) ? ext['dispatch'] : {};
@@ -976,6 +1476,7 @@ export class A2AService {
     const hook =
       typeof ext['hook'] === 'string' && ext['hook'] ? ext['hook'] : 'steps/userMessage';
 
+    this.ingressTotal += 1;
     const seq = ++this.sequenceCounter;
     const effDispatchId = dispatchId || `dispatch-${seq}`;
     const reqId = msgId || `req-${seq}`;
@@ -1001,6 +1502,36 @@ export class A2AService {
     const decision = evalRes.decision;
     const auditEntry = this.appendSessionAudit(sessionId, hook, evalPayload, decision, clock);
     const disposition = String(decision['disposition'] ?? 'deny');
+
+    const commitVals =
+      disposition !== 'deny' && disposition !== 'ask' ? this.extractCommitValues(msg) : null;
+    if (commitVals) {
+      const cSeq = ++this.sequenceCounter;
+      const cClock = { instance: this.instanceUuid, lamport: cSeq, step: cSeq };
+      const cPayload = {
+        request: { requestId: `${reqId}-commit`, sessionId, timestampMs: now },
+        extension: ext,
+        values: commitVals,
+      };
+      const cRes = evaluatePolicy(this.policy, 'steps/memoryStore', cPayload, {
+        clock: cClock,
+        nowMs: now,
+      });
+      const cDec = cRes.decision;
+      const cAudit = this.appendSessionAudit(sessionId, 'steps/memoryStore', cPayload, cDec, cClock);
+      if (cDec['disposition'] === 'allow') {
+        this.ingressCommitted += 1;
+        if (onCommitIngress) onCommitIngress(commitVals, ext);
+      } else {
+        return [
+          403,
+          this.jsonRpcError(rpcId, -32001, 'Commit denied by steps/memoryStore', {
+            decision: cDec,
+            audit: cAudit,
+          }),
+        ];
+      }
+    }
 
     let askId = '';
     if (disposition === 'ask') {

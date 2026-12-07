@@ -2,6 +2,9 @@
  * A2A Framework v0.1 (`re-a2a-v0.1`) contract tests for the TypeScript PE.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { Ledger } from '../dispatch/Ledger.js';
 import type { DispatchRecord } from '../dispatch/types.js';
@@ -378,5 +381,124 @@ describe('A2AService K2 surface & parked/unparked ledger transitions', () => {
     expect(parked?.status).toBe('parked');
     const unparked = ledger.update(rec.id, { status: 'unparked' });
     expect(unparked?.status).toBe('unparked');
+  });
+});
+
+describe('A2AService K4-K6 and K9-K11 remainder', () => {
+  it('resolves directory agents, dispatches with K7/K11 checks, gates K5 ingress, wraps MCP, and exposes telemetry/AgBOM', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'ts-a2a-k6-'));
+    const dirFile = join(tmpDir, 'integrations.json');
+    writeFileSync(
+      dirFile,
+      JSON.stringify({
+        a2a: { agents: { localLangChainStack: { url: 'https://127.0.0.1:8090', mtls: true } } },
+      }),
+      'utf8',
+    );
+    const svc = new A2AService('inst-ts-k4-0001', 3004, { RE_A2A_DIRECTORY_PATH: dirFile });
+    rmSync(tmpDir, { recursive: true, force: true });
+
+    expect(svc.resolveAgent('localLangChainStack')?.['url']).toBe('https://127.0.0.1:8090');
+    expect(svc.resolveAgent('missing-agent')).toBeNull();
+
+    const events: Array<[string, string]> = [];
+    let seenUrl = '';
+    let seenMsgId = '';
+    const dOk = await svc.dispatchA2a(
+      { dispatchId: 'disp-k4-1', agentId: 'localLangChainStack', skill: 'ifrs-steward' },
+      (d, s) => events.push([d, s]),
+      async (url, _hdrs, rpc) => {
+        seenUrl = url;
+        const msg = (rpc['params'] as Record<string, unknown>)['message'] as Record<string, unknown>;
+        seenMsgId = String(msg['messageId'] ?? '');
+        return {
+          jsonrpc: '2.0',
+          id: rpc['id'],
+          result: { task: { id: 'remote-ts-1', status: { state: 'TASK_STATE_COMPLETED' } } },
+        };
+      },
+    );
+    expect(dOk['status']).toBe('delivered');
+    expect(seenUrl).toBe('https://127.0.0.1:8090');
+    expect(seenMsgId).toBe('re:inst-ts-k4-0001:disp-k4-1:1');
+    expect(events[events.length - 1]).toEqual(['disp-k4-1', 'delivered']);
+
+    const dAsk = await svc.dispatchA2a({
+      dispatchId: 'disp-k4-ask',
+      agentId: 'localLangChainStack',
+      requiresApproval: true,
+    });
+    expect(dAsk['status']).toBe('parked');
+
+    const tlsSvc = new A2AService('inst-ts-tls', 3004, { RE_TLS: 'on' });
+    const tlsFail = await tlsSvc.dispatchA2a({
+      dispatchId: 'disp-tls-fail',
+      targetUrl: 'http://127.0.0.1:8090',
+    });
+    expect(tlsFail['status']).toBe('failed');
+    expect(String(tlsFail['error'] ?? '')).toContain('tls_profile_violation');
+
+    const hdrs = { 'a2a-version': '1.0', 'a2a-extensions': RE_EXTENSION_URI };
+    const [badCode] = svc.handleRpc(hdrs, {
+      jsonrpc: '2.0',
+      id: 'k5-bad',
+      method: 'SendMessage',
+      params: {
+        message: {
+          messageId: 'm-k5-bad',
+          metadata: { [RE_EXTENSION_URI]: { profile: ['frame'], frame: { assetId: 'a1' } } },
+        },
+      },
+    });
+    expect(badCode).toBe(400);
+
+    let commits = 0;
+    const [goodCode] = svc.handleRpc(
+      hdrs,
+      {
+        jsonrpc: '2.0',
+        id: 'k5-good',
+        method: 'SendMessage',
+        params: {
+          message: {
+            messageId: 'm-k5-good',
+            contextId: 'sess-k5',
+            parts: [{ data: { values: { risk: 0.25 } } }],
+            metadata: {
+              [RE_EXTENSION_URI]: {
+                profile: ['dispatch', 'frame'],
+                dispatch: { dispatchId: 'd-k5-good' },
+                frame: {
+                  assetId: 'asset-k5',
+                  continuation: { continuationId: 'k1', generation: 1 },
+                },
+              },
+            },
+          },
+        },
+      },
+      undefined,
+      () => {
+        commits += 1;
+      },
+    );
+    expect(goodCode).toBe(200);
+    expect(commits).toBe(1);
+
+    const mcpRes = svc.wrapMcpCall(
+      'sess-mcp',
+      'resources/read',
+      { uri: 'https://pod.test/a.ttl' },
+      (m) => ({ method: m, ok: true }),
+    );
+    expect(mcpRes['allowed']).toBe(true);
+    expect(mcpRes['hook']).toBe('protocols/MCP/resources/read');
+
+    const st = svc.statusJson();
+    const tele = st['telemetry'] as Record<string, unknown>;
+    const agbom = st['agbom'] as Record<string, unknown>;
+    expect(Number(tele['dispatchesTotal'] ?? 0)).toBeGreaterThanOrEqual(2);
+    expect(Number(tele['mcpCallsTotal'] ?? 0)).toBeGreaterThanOrEqual(1);
+    expect(agbom['mcpWrapped']).toBe(true);
   });
 });

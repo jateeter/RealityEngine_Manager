@@ -8,6 +8,9 @@ import {
   EngineActive,
   PEState,
   PEIntegrationsStatus,
+  PEA2AStatus,
+  PEA2AAsksResponse,
+  PEA2AResolveAskResponse,
   EngineRegistry,
   FrameStarterStatus,
   PEFullState,
@@ -100,6 +103,31 @@ export const api = {
 
   async getPEIntegrationsStatus(): Promise<PEIntegrationsStatus> {
     const response = await http.get('/api/pe/integrations/status');
+    return response.data;
+  },
+
+  async getPEA2AStatus(): Promise<PEA2AStatus> {
+    const response = await http.get('/api/pe/integrations/a2a/status');
+    return response.data;
+  },
+
+  async getPEA2AAsks(status?: string): Promise<PEA2AAsksResponse> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const response = await http.get(`/api/pe/integrations/a2a/asks${qs}`);
+    return response.data;
+  },
+
+  async resolvePEA2AAsk(
+    askId: string,
+    decision: 'approve' | 'deny',
+    approver: string,
+    reason?: string,
+  ): Promise<PEA2AResolveAskResponse> {
+    const response = await http.post(`/api/pe/integrations/a2a/asks/${encodeURIComponent(askId)}`, {
+      decision,
+      approver,
+      ...(reason ? { reason } : {}),
+    });
     return response.data;
   },
 

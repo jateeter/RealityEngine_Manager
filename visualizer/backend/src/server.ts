@@ -623,6 +623,17 @@ app.get('/api/pe/integrations/ollama/status',(req, res) => proxyGet(req, res, ac
 app.get('/api/pe/integrations/localai/status',(req,res) => proxyGet(req, res, activePeUrl(), '/api/integrations/localai/status', null,    'getPELocalAIStatus'));
 app.get('/api/pe/integrations/healthkit/status',(req,res)=>proxyGet(req, res, activePeUrl(), '/api/integrations/healthkit/status', null,  'getPEHealthKitStatus'));
 app.get('/api/pe/integrations/carekit/status',(req,res) => proxyGet(req, res, activePeUrl(), '/api/integrations/carekit/status', null,    'getPECareKitStatus'));
+app.get('/api/pe/integrations/a2a/status',    (req,res) => proxyGet(req, res, activePeUrl(), '/api/integrations/a2a/status',     null,    'getPEA2AStatus'));
+app.get('/api/pe/integrations/a2a/asks',      (req,res) => {
+  const sf = typeof req.query['status'] === 'string' ? req.query['status'].trim() : '';
+  const path = sf ? `/api/integrations/a2a/asks?status=${encodeURIComponent(sf)}` : '/api/integrations/a2a/asks';
+  proxyGet(req, res, activePeUrl(), path, null, 'getPEA2AAsks');
+});
+app.post('/api/pe/integrations/a2a/asks/:id', (req,res) => {
+  const { id } = req.params;
+  if (!isValidId(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
+  proxyPost(req, res, activePeUrl(), `/api/integrations/a2a/asks/${encodeURIComponent(id)}`, 'resolvePEA2AAsk', 'pe:');
+});
 app.get('/api/pe/mqtt/status',    (req, res) => proxyGet(req, res,  activePeUrl(), '/api/mqtt/status',    'pe:mqtt',  'getPEMqttStatus'));
 app.get('/api/pe/mqtt/mappings',  (req, res) => proxyGet(req, res,  activePeUrl(), '/api/mqtt/mappings',  'pe:mqtt',  'getPEMqttMappings'));
 app.get('/api/pe/mqtt/example',   (req, res) => proxyGet(req, res,  activePeUrl(), '/api/mqtt/example',   'pe:mqtt',  'getPEMqttExample'));
