@@ -1,4 +1,4 @@
-FROM node:26.13-alpine AS build
+FROM node:26.15-alpine AS build
 
 WORKDIR /app
 
@@ -16,7 +16,7 @@ COPY src ./src
 RUN npm run build
 
 # Production stage
-FROM node:26.13-alpine
+FROM node:26.15-alpine
 
 WORKDIR /app
 
