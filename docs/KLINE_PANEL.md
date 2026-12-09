@@ -23,8 +23,8 @@ Turning capture on starts afresh, so the K-lines each engine checkpointed close
 **Voters side by side, no reference.** The voters' analyses are shown as small
 multiples on a shared scale, and the panel states which summaries agree across
 all of them. A voter that did not answer is named, and nothing is called
-agreement. Followers (Rust, Go, and any instance with `role: follower`) are
-shown below, not compared. A half an engine does not serve is `unsupported`,
+agreement. The voters are C++, LSP, Scala, Rust and Go (RealityEngine_CI#839).
+An instance with `role: follower` is shown below, not compared. A half an engine does not serve is `unsupported`,
 never `off`.
 
 ## Decisions (owner, 2026-11-27)

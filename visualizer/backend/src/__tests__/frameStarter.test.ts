@@ -30,7 +30,7 @@ describe('frame starter (Settings › Agentic workflow)', () => {
   });
   it('shows a PE without the starter as unsupported, never off', async () => {
     const pe = new Pe(); pe.served = false;
-    expect(await starterStatus(pe.http(), inst('rust-1', 'rust'))).toMatchObject({ supported: false, role: 'follower' });
+    expect(await starterStatus(pe.http(), inst('rust-1', 'rust'))).toMatchObject({ supported: false, role: 'voter' });
   });
   it('switches and reads back', async () => {
     const pe = new Pe();

@@ -7,10 +7,12 @@
 //   PE half: isreCapture, isreStoreMaxBytes on PATCH /api/config; the store at
 //            /api/isre-composition/*.
 //
-// A half that does not serve these is `unsupported` (a conformance follower
-// that does not capture yet), never `off`.
+// A half that does not serve these is `unsupported` (an instance that does not
+// capture yet), never `off`.
 
-export const VOTERS = ['cpp', 'lsp', 'scala'] as const;
+// The voting set (RealityEngine_CI scripts/lib/voting_set.py, QUORUM_CONTRACT.md
+// v2.0): 5-of-5 since 2026-12-09, when Rust and Go became voters (CI#839).
+export const VOTERS = ['cpp', 'lsp', 'scala', 'rust', 'go'] as const;
 export const RE_KNOBS = { klineFeedbackHops: { min: 0, max: 16, default: 3 }, klineStoreMaxBytes: { min: 0, max: 9007199254740991, default: 2147483648 } } as const;
 export const PE_KNOBS = { isreStoreMaxBytes: { min: 0, max: 9007199254740991, default: 2147483648 } } as const;
 export type Knob = keyof typeof RE_KNOBS | keyof typeof PE_KNOBS;

@@ -4,8 +4,8 @@ import type { EngineInstance } from '../types';
 import { clockTitle, formatInstanceClocks, type InstanceClocks } from '../utils/instanceClock';
 import { useVisualizerStore } from '../store';
 
-// Every runtime the instance registry can list (#390): the three voters and
-// the two followers RealityEngine_CI#963 publishes.
+// Every runtime the instance registry can list (#390): the five voters
+// (RealityEngine_CI#839).
 export const RUNTIME_COLOURS: Record<string, string> = {
   scala: '#dc4f2b',
   cpp:   '#5b8dd9',
@@ -29,7 +29,7 @@ function roleBadge(inst: EngineInstance) {
   return (
     <span data-testid={`engine-role-${inst.id}`} title={follower
       ? 'Conformance follower: held against the voters, never a vote'
-      : 'Voter: one of the three that form the 3-of-3 quorum'}
+      : 'Voter: one of the five that form the 5-of-5 quorum'}
       style={{
         fontSize: '0.6rem', padding: '0 4px', borderRadius: 3, marginLeft: 2,
         border: `1px solid ${follower ? '#c9a227' : 'rgba(255,255,255,0.25)'}`,

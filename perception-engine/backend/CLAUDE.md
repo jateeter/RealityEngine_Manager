@@ -3,8 +3,9 @@
 This package is the TypeScript Perception Engine implementation.
 
 It is a **non-voting conformance follower** (owner, 2026-11-06;
-`RealityEngine_CI/docs/QUORUM_CONTRACT.md`), like RealityEngine_Rust: it implements the PE surface
-and is measured against what C++, LSP and Scala agree on, and it never votes. This repo has no
+`RealityEngine_CI/docs/QUORUM_CONTRACT.md`), the only one since Rust and Go became voters
+(RealityEngine_CI#839): it implements the PE surface and is measured against what the five voters
+agree on, and it never votes. This repo has no
 TypeScript RE.
 
 - `src/server.ts`: HTTP entrypoint.
