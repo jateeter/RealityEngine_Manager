@@ -8,12 +8,15 @@ import {
 } from './crypto.js';
 import type { HookEvalContext, TimeoutConfig } from './endpoint.js';
 import type { AcsDecisionProposal } from './dispositions.js';
+import { QUORUM_NAME, VOTERS } from '../votingSet.js';
 
 export interface QuorumEngineInstance {
   id: string;
   runtime: string;
   re_url: string;
   status?: string;
+  /** 'follower' never votes, whatever its runtime (QUORUM_CONTRACT). */
+  role?: string;
 }
 
 export interface SignedInstanceVote {
@@ -41,15 +44,17 @@ export interface QuorumResolution {
   verdict: 'allow' | 'deny' | 'ask' | 'defer';
   reason_code: string;
   reason: string;
-  quorum: '3-of-3' | 'none';
+  quorum: typeof QUORUM_NAME | 'none';
   incident?: ParityIncident;
 }
 
 /**
- * Resolves a 3-instance quorum vote per RealityEngine_CI#928 / #929 / Manager#384:
+ * Resolves a quorum vote of the voting set (one instance per voting runtime,
+ * `VOTERS`, 5-of-5 since RealityEngine_CI#839) per RealityEngine_CI#928 / #929 /
+ * Manager#384:
  * - Any missing response, unknown instance key, digest mismatch, or invalid HMAC signature
  *   yields DENY (`instance_unverified`) plus a parity incident.
- * - 3-of-3 verified agreement yields that verdict.
+ * - N-of-N verified agreement yields that verdict; there is no majority.
  * - Any split among verified instances yields DENY (`engine_disagreement`) plus a parity incident.
  */
 export function resolveQuorumVote(
@@ -63,11 +68,11 @@ export function resolveQuorumVote(
 ): QuorumResolution {
   const instanceIds = responses.map((r) => r.instanceUuid);
 
-  if (responses.length !== 3) {
+  if (responses.length !== VOTERS.length) {
     return {
       verdict: 'deny',
       reason_code: 'instance_unverified',
-      reason: `Expected 3 instance responses, received ${responses.length}`,
+      reason: `Expected ${VOTERS.length} instance responses, received ${responses.length}`,
       quorum: 'none',
       incident: {
         incidentId: `inc-${incidentSeq}`,
@@ -81,11 +86,11 @@ export function resolveQuorumVote(
   }
 
   const uniqueInstances = new Set(instanceIds);
-  if (uniqueInstances.size !== 3) {
+  if (uniqueInstances.size !== VOTERS.length) {
     return {
       verdict: 'deny',
       reason_code: 'instance_unverified',
-      reason: 'Quorum vote requires 3 distinct instances',
+      reason: `Quorum vote requires ${VOTERS.length} distinct instances`,
       quorum: 'none',
       incident: {
         incidentId: `inc-${incidentSeq}`,
@@ -168,7 +173,7 @@ export function resolveQuorumVote(
     return {
       verdict: 'deny',
       reason_code: 'engine_disagreement',
-      reason: `3-of-3 quorum split: ${summary}`,
+      reason: `${QUORUM_NAME} quorum split: ${summary}`,
       quorum: 'none',
       incident: {
         incidentId: `inc-${incidentSeq}`,
@@ -185,8 +190,8 @@ export function resolveQuorumVote(
   return {
     verdict: agreed,
     reason_code: agreed === 'allow' ? 'quorum_allow' : `quorum_${agreed}`,
-    reason: `3-of-3 quorum agreed on '${agreed}'`,
-    quorum: '3-of-3',
+    reason: `${QUORUM_NAME} quorum agreed on '${agreed}'`,
+    quorum: QUORUM_NAME,
   };
 }
 
@@ -249,7 +254,7 @@ export class AcsWarmPool {
     }
   }
 
-  tryAcquireTriad(instances: readonly QuorumEngineInstance[]): boolean {
+  tryAcquireVoters(instances: readonly QuorumEngineInstance[]): boolean {
     if (!this.warmPoolActive) return false;
     for (const inst of instances) {
       const q = this.slots.get(inst.id);
@@ -379,8 +384,9 @@ export interface AcsVoteOrchestratorOptions {
 }
 
 /**
- * 3-instance ACS quorum orchestrator with snapshot warm-pool fallback and
- * parity incident recording (#382, #383, #384).
+ * ACS quorum orchestrator over the voting set (one running instance per voting
+ * runtime, N-of-N) with snapshot warm-pool fallback and parity incident
+ * recording (#382, #383, #384).
  */
 export class AcsVoteOrchestrator {
   private readonly getInstances: () => QuorumEngineInstance[];
@@ -426,26 +432,33 @@ export class AcsVoteOrchestrator {
   }
 
   /**
-   * Select any 3 running instances (across engine breeds or homogeneous).
+   * The first running, non-follower instance of each voting runtime, in
+   * `VOTERS` order. A runtime with no such instance is absent, and the vote
+   * then refuses: clones of one runtime are not the voting set (CI#839).
    */
-  selectTriad(): QuorumEngineInstance[] {
+  selectVoters(): QuorumEngineInstance[] {
     const running = this.getInstances().filter(
-      (i) => (i.status ?? 'running') === 'running' && i.id.length > 0,
+      (i) => (i.status ?? 'running') === 'running' && i.id.length > 0 && i.role !== 'follower',
     );
-    return running.slice(0, 3);
+    const voters: QuorumEngineInstance[] = [];
+    for (const runtime of VOTERS) {
+      const inst = running.find((i) => i.runtime === runtime);
+      if (inst) voters.push(inst);
+    }
+    return voters;
   }
 
-  async warmTriad(slotsPerInstance = 1): Promise<QuorumEngineInstance[]> {
-    const triad = this.selectTriad();
-    if (triad.length === 3) {
+  async warmVoters(slotsPerInstance = 1): Promise<QuorumEngineInstance[]> {
+    const voters = this.selectVoters();
+    if (voters.length === VOTERS.length) {
       await this.warmPool.prewarm(
-        triad,
+        voters,
         (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId),
         slotsPerInstance,
       );
       this.warmPool.activateWarmPool();
     }
-    return triad;
+    return voters;
   }
 
   async vote(
@@ -461,30 +474,30 @@ export class AcsVoteOrchestrator {
       params: hookCtx.params,
     });
     const t0 = this.now();
-    const triad = this.selectTriad();
+    const voters = this.selectVoters();
 
-    if (triad.length < 3) {
+    if (voters.length < VOTERS.length) {
       const incident: ParityIncident = {
         incidentId: `inc-${++this.incidentSeq}`,
         voteId,
         kind: 'instance_unverified',
         timestamp: this.now(),
-        instances: triad.map((t) => t.id),
-        detail: `insufficient_instances:${triad.length}`,
+        instances: voters.map((t) => t.id),
+        detail: `insufficient_instances:${voters.length}:missing=${VOTERS.filter((v) => !voters.some((t) => t.runtime === v)).join(',')}`,
       };
       this.recordIncident(incident);
       this.warmPool.recordVoteLatency(Math.max(0, this.now() - t0), hookCtx.timeoutConfig.decision_timeout_ms);
       const resolution: QuorumResolution = {
         verdict: 'deny',
         reason_code: 'instance_unverified',
-        reason: `Need 3 running instances for quorum vote; found ${triad.length}`,
+        reason: `Need one running instance of each voting runtime (${VOTERS.join(', ')}); found ${voters.length}`,
         quorum: 'none',
         incident,
       };
       return { disposition: 'deny', reason: resolution.reason, reason_code: resolution.reason_code, resolution, voteId };
     }
 
-    const usedWarmPool = this.warmPool.tryAcquireTriad(triad);
+    const usedWarmPool = this.warmPool.tryAcquireVoters(voters);
     if (!usedWarmPool) {
       this.warmPool.recordColdInstantiation();
     }
@@ -499,7 +512,7 @@ export class AcsVoteOrchestrator {
     const collected: SignedInstanceVote[] = [];
     try {
       const settled = await Promise.allSettled(
-        triad.map(async (inst) => {
+        voters.map(async (inst) => {
           if (!usedWarmPool) {
             await this.transport.instantiateCold(inst, corpusSlice, contextPayload);
           }
@@ -518,11 +531,11 @@ export class AcsVoteOrchestrator {
         }
       }
     } finally {
-      await Promise.allSettled(triad.map((inst) => this.transport.releaseInstance(inst, voteId)));
+      await Promise.allSettled(voters.map((inst) => this.transport.releaseInstance(inst, voteId)));
       if (usedWarmPool) {
         // Replenish consumed warm slot for subsequent votes
         void this.warmPool.prewarm(
-          triad,
+          voters,
           (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId),
           1,
         ).catch(() => undefined);
@@ -552,7 +565,7 @@ export class AcsVoteOrchestrator {
     if (!prevWarm && this.warmPool.isWarmPoolActive()) {
       // Cold instantiation blew the decision_timeout_ms budget: prepare warm snapshot pool now (#383).
       await this.warmPool
-        .prewarm(triad, (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId), 1)
+        .prewarm(voters, (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId), 1)
         .catch(() => undefined);
     }
 
