@@ -6,9 +6,10 @@
  * docs/BUILD_CONTROL_CONTRACT.md). It runs `scripts/engine-instance.sh` from
  * the RealityEngine_CI checkout beside it, which builds the runtime through CI,
  * starts it as an RE+PE pair in the running universe and registers it in the
- * instance registry with `role: follower`. Manager then sees it on its next
- * instance-registry poll. Only followers (rust, go) are loadable: the voters
- * start and stop with their universe.
+ * instance registry, as a voter (Rust and Go vote since 2026-12-09,
+ * RealityEngine_CI#839). Manager then sees it on its next instance-registry
+ * poll. Only rust and go are loadable: they have no start.sh, so the hook is
+ * their launcher; C++, LSP and Scala start and stop with their universe.
  */
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
@@ -17,14 +18,14 @@ import { fileURLToPath } from 'url';
 export const LOADABLE_RUNTIMES = ['rust', 'go'] as const;
 export type LoadableRuntime = typeof LOADABLE_RUNTIMES[number];
 
-const FOLLOWER_ID = /^(rust|go)-[1-9][0-9]{0,3}$/;
+const LOADABLE_ID = /^(rust|go)-[1-9][0-9]{0,3}$/;
 
 export function isLoadableRuntime(value: unknown): value is LoadableRuntime {
   return typeof value === 'string' && (LOADABLE_RUNTIMES as readonly string[]).includes(value);
 }
 
 export function isFollowerId(value: unknown): value is string {
-  return typeof value === 'string' && FOLLOWER_ID.test(value);
+  return typeof value === 'string' && LOADABLE_ID.test(value);
 }
 
 export interface HookResult {

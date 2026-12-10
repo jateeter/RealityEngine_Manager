@@ -43,13 +43,13 @@ export const api = {
   },
 
   // ── Engine instances (RealityEngine_CI#963 launch hook) ───────────────────
-  /** Start a follower (rust | go) in the running universe; CI builds and starts it. */
+  /** Start a rust or go voter in the running universe; CI builds and starts it. */
   async addEngineInstance(runtime: string): Promise<EngineInstance> {
     const response = await http.post('/api/engines/instances', { runtime }, { timeout: 15 * 60_000 });
     return response.data.instance;
   },
 
-  /** Stop a follower and remove it from the instance registry. */
+  /** Stop a rust or go instance and remove it from the instance registry. */
   async removeEngineInstance(id: string): Promise<void> {
     await http.delete(`/api/engines/instances/${encodeURIComponent(id)}`, { timeout: 120_000 });
   },

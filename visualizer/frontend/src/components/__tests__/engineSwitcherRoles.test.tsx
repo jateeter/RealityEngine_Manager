@@ -16,8 +16,9 @@ const inst = (id: string, runtime: string, extra: Partial<EngineInstance> = {}):
 
 const INSTANCES = [
   inst('cpp-1', 'cpp'), inst('lsp-1', 'lsp'), inst('scala-1', 'scala'),
-  inst('rust-1', 'rust', { role: 'follower' }),
-  inst('go-1', 'go', { role: 'follower', status: 'stopped' }),
+  inst('rust-1', 'rust'),
+  inst('go-1', 'go', { status: 'stopped' }),
+  inst('next-1', 'next', { role: 'follower' }),
 ];
 
 beforeEach(() => {
@@ -32,7 +33,8 @@ describe('EngineSwitcher', () => {
     fireEvent.click(await screen.findByTitle('Switch active engine instance'));
     const menu = screen.getByTestId('engine-switcher-dropdown');
     for (const { id } of INSTANCES) expect(menu.querySelector(`[data-testid="engine-row-${id}"]`)).toBeTruthy();
-    expect(screen.getByTestId('engine-role-rust-1').textContent).toBe('follower');
+    expect(screen.getByTestId('engine-role-rust-1').textContent).toBe('voter');
+    expect(screen.getByTestId('engine-role-next-1').textContent).toBe('follower');
     expect(screen.getByTestId('engine-role-cpp-1').textContent).toBe('voter');
     expect(screen.getByTestId('engine-status-go-1').textContent).toBe('stopped');
   });
