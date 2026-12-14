@@ -11,6 +11,7 @@ import { SimulatedAgent, type AgentDriver, type AgentLifecycle } from './agents.
 import { InstantiationController, type Clone, type Engines, type Lifecycle, type Reply } from './controller.js';
 import type { TemplateMachine } from './successor.js';
 import { OpenClawAgent, cliCloneAgents, httpGateway } from './openclaw.js';
+import { A2AAgent, httpA2AClient } from './a2a.js';
 
 const keep = { validateStatus: () => true };
 const reply = <T>(r: { status: number; data: unknown }): Reply<T> => ({ status: r.status, body: r.data as T });
@@ -160,6 +161,23 @@ export interface InstantiationConfig {
   agentRetryBackoffMs: number;
   /** INSTANTIATION_AGENT=openclaw (ROADMAP phase 8): the gateway and localOpenClawStack's clone-agents CLI. */
   openclaw: { gatewayUrl: string; token: string; cli: string };
+  /** INSTANTIATION_AGENT=a2a (GOV-R21, GOV-R27): localLangChainStack A2A v1.0 service. */
+  a2a: { baseUrl: string; timeoutMs: number; behaviorMap: Record<string, string> };
+}
+
+function parseBehaviorMap(raw?: string): Record<string, string> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+      }
+      return out;
+    }
+  } catch { /* fall through */ }
+  return {};
 }
 
 export function instantiationConfig(env: NodeJS.ProcessEnv = process.env): InstantiationConfig {
@@ -180,6 +198,11 @@ export function instantiationConfig(env: NodeJS.ProcessEnv = process.env): Insta
       token: env.INSTANTIATION_OPENCLAW_TOKEN_FILE ? readFileSync(env.INSTANTIATION_OPENCLAW_TOKEN_FILE, 'utf8').trim()
         : (env.INSTANTIATION_OPENCLAW_TOKEN || env.OPENCLAW_GATEWAY_TOKEN || ''),
       cli: env.OPENCLAW_CLONE_AGENTS ?? ''
+    },
+    a2a: {
+      baseUrl: env.INSTANTIATION_A2A_URL || env.A2A_BASE_URL || env.LANGCHAIN_A2A_URL || '',
+      timeoutMs: Number(env.INSTANTIATION_A2A_TIMEOUT_MS ?? 300_000),
+      behaviorMap: parseBehaviorMap(env.INSTANTIATION_A2A_BEHAVIORS)
     }
   };
 }
@@ -201,6 +224,11 @@ export function mountInstantiation(app: Express, instances: () => RegistryInstan
         const o = config.openclaw;
         if (!o.gatewayUrl || !o.token || !o.cli) throw new Error('INSTANTIATION_AGENT=openclaw needs INSTANTIATION_OPENCLAW_URL (or OPENCLAW_GATEWAY_URL), INSTANTIATION_OPENCLAW_TOKEN(_FILE) and OPENCLAW_CLONE_AGENTS');
         return new OpenClawAgent(lifecycle, cliCloneAgents(o.cli), httpGateway(o.gatewayUrl, o.token, client));
+      },
+      a2a: () => {
+        const a = config.a2a;
+        if (!a.baseUrl) throw new Error('INSTANTIATION_AGENT=a2a needs INSTANTIATION_A2A_URL (or A2A_BASE_URL / LANGCHAIN_A2A_URL)');
+        return new A2AAgent(lifecycle, httpA2AClient(a.baseUrl, client, a.timeoutMs), { behaviorMap: a.behaviorMap });
       }
     };
     const make = drivers[config.agent];
