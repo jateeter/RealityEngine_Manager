@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { EngineInstance } from '../types';
-import { isFollower, RUNTIME_COLOURS } from './EngineSwitcher';
+import { RUNTIME_COLOURS } from './EngineSwitcher';
 
 /** Broadcast when an instance is added or stopped, so the engine dropdown refreshes at once. */
 export const ENGINES_CHANGED_EVENT = 're:engines-changed';
 
-// What the CI launch hook starts (RealityEngine_CI#963): the followers. The
-// voters start and stop with their universe.
+// What the CI launch hook starts (RealityEngine_CI#963): Rust and Go, voters
+// since 2026-12-09 (RealityEngine_CI#839), which have no start.sh of their own.
+// C++, LSP and Scala start and stop with their universe.
 const LOADABLE: Array<{ runtime: string; label: string }> = [
   { runtime: 'rust', label: 'Rust' },
   { runtime: 'go', label: 'Go' },
@@ -22,7 +23,7 @@ function errorText(e: unknown): string {
  * Visualizer Settings › Engine instances (RealityEngine_Manager#390): add a
  * Rust or Go engine to the running universe, or stop one. Manager builds and
  * spawns nothing: the backend calls CI's launch hook, which builds through CI
- * and registers the instance as a follower in the instance registry.
+ * and registers the instance in the instance registry as a voter.
  */
 export function EngineInstancesSection({ open }: { open: boolean }) {
   const [instances, setInstances] = useState<EngineInstance[]>([]);
@@ -53,21 +54,22 @@ export function EngineInstancesSection({ open }: { open: boolean }) {
 
   const add = (runtime: string, label: string) => run(`add-${runtime}`, async () => {
     const inst = await api.addEngineInstance(runtime);
-    return `${inst.id} started as a follower (${label}).`;
+    return `${inst.id} started as a voter (${label}).`;
   });
   const stop = (id: string) => run(`stop-${id}`, async () => {
     await api.removeEngineInstance(id);
     return `${id} stopped and removed from the instance registry.`;
   });
 
-  const followers = instances.filter(isFollower);
+  // Keyed on the runtime, not the role: rust and go register without one.
+  const loaded = instances.filter(inst => LOADABLE.some(l => l.runtime === inst.runtime));
 
   return (
     <section className="settings-section" data-testid="settings-engine-instances">
       <h3 className="settings-section-title">Engine instances</h3>
       <p className="settings-hint">
-        Rust and Go engines run as followers: held against the voters (C++, LSP, Scala), never a vote.
-        CI builds and starts them.
+        Rust and Go engines vote with C++, LSP and Scala (quorum 5-of-5). CI builds and starts them;
+        stopping one leaves a universe that cannot form the regression quorum.
       </p>
       <div className="settings-field settings-field--row">
         {LOADABLE.map(({ runtime, label }) => (
@@ -84,9 +86,9 @@ export function EngineInstancesSection({ open }: { open: boolean }) {
           </button>
         ))}
       </div>
-      {followers.length > 0 && (
+      {loaded.length > 0 && (
         <ul className="engine-instance-list">
-          {followers.map(inst => (
+          {loaded.map(inst => (
             <li key={inst.id} data-testid={`engine-instance-${inst.id}`}>
               <span>{inst.id}</span>
               <span className="settings-hint">{inst.status}</span>

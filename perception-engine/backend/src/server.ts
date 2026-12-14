@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
+import { FrameStarter, StarterRefusal } from './frameStarter.js';
 import { osreFoldCellsWithMachine } from './osreFold.js';
 import express from 'express';
 import type { Request, Response } from 'express';
 import cors from 'cors';
 import axios from 'axios';
+import { A2AService } from './integrations/a2aFramework.js';
 import { causedBy, clockMiddleware, installClockInterceptors, peClock } from './participantClock.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createHttpServer } from 'http';
@@ -288,34 +291,127 @@ const triggerDispatchMode = process.env['TRIGGER_DISPATCH_MODE'] ?? 'dry-run';
 const localAIBaseUrl = process.env['LOCAL_AI_BASE_URL'] ?? process.env['LOCAL_AI_API_URL'] ?? 'http://localhost:4000';
 const triggerGraphQLEndpoint = process.env['TRIGGER_GRAPHQL_URL'] ?? `${localAIBaseUrl}/graphql`;
 
-// Lazy machine-catalog cache, populated from RE.  The dispatcher's lookup
-// closes over this map so steps fired before the first refresh just drop
-// to `droppedNoDispatch` (instead of crashing).
+// The binding cache (option A, RealityEngine_CI#972): one entry per machine a
+// governed merge entry has needed, filled on demand by GET /api/machines/:id
+// on the RE, never the corpus. Kept until invalidated per machine (mutation
+// swap or step.redeployed notice). Epoch ms of the last fill; 0 = never
+// (SURFACE_SPEC "Trigger status": the machineCatalog* keys report the cache).
 const machineCatalog = new Map<string, MachineRecord>();
-// Epoch ms of the last successful fetch; 0 = never. Only a successful fetch
-// writes it, so 0 is an unambiguous never-loaded marker (SURFACE_SPEC.md,
-// Dispatch surface shapes: droppedCatalogCold / machineCatalogCold).
 let machineCatalogRefreshedAt = 0;
-async function refreshMachineCatalog(): Promise<void> {
-  try {
-    const response = await reAxios.get<{ machines?: MachineRecord[] }>(`${REALITY_ENGINE_URL}/api/machines`);
-    const machines = Array.isArray(response.data?.machines) ? response.data.machines : [];
-    machineCatalog.clear();
-    for (const m of machines) {
-      if (m && typeof m.id === 'string') machineCatalog.set(m.id, m);
+// Machines whose fill failed this step: their drops are droppedCatalogCold.
+const machineCatalogFailed = new Set<string>();
+// The frame starter (SURFACE_SPEC "Frame starter", #972): its role at boot
+// from PE_FRAME_STARTER / PE_FRAME_ORACLE, off unless configured.
+const frameStarter = new FrameStarter(REALITY_ENGINE_URL, {
+  get: async (url) => (await reAxios.get(url, { timeout: 30_000 })).data,
+  post: async (url, body, key) => {
+    const r = await reAxios.post(url, body, { timeout: 30_000, validateStatus: () => true,
+      headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    return { status: r.status, data: r.data };
+  },
+});
+if (process.env['PE_FRAME_SELECT']) {
+  try { frameStarter.setSelect(JSON.parse(process.env['PE_FRAME_SELECT'])); }
+  catch { console.error('frame starter: PE_FRAME_SELECT refused: an array of {machine, sequence?} is required'); }
+}
+if (process.env['PE_FRAME_STARTER']) {
+  frameStarter.set(process.env['PE_FRAME_STARTER'], process.env['PE_FRAME_ORACLE'] || undefined)
+    .catch((e) => console.error(`frame starter: PE_FRAME_STARTER=${process.env['PE_FRAME_STARTER']} refused: ${e.message}`));
+}
+
+async function fillMachineCatalog(step: any): Promise<void> {
+  const redeployedList = Array.isArray(step?.redeployed) ? step.redeployed : [];
+  if (redeployedList.length > 0) {
+    const names = new Set<string>();
+    for (const entry of redeployedList) {
+      if (typeof entry?.machine === 'string' && entry.machine) {
+        names.add(entry.machine);
+      }
     }
-    machineCatalogRefreshedAt = Date.now();
-  } catch (err: any) {
-    // Soft-fail: dispatcher continues to operate with whatever it had.
-    if (triggersEnabled) {
-      console.warn(`[triggers] machine catalog refresh failed: ${err?.message ?? err}`);
+    if (names.size > 0) {
+      for (const [id, m] of machineCatalog.entries()) {
+        if (names.has(id) || (typeof m?.name === 'string' && names.has(m.name))) {
+          machineCatalog.delete(id);
+        }
+      }
+    }
+  }
+  machineCatalogFailed.clear();
+  const wanted = new Set<string>();
+  for (const op of Array.isArray(step?.mergeBatch) ? step.mergeBatch : []) {
+    const id = typeof op?.machineId === 'string' ? op.machineId : '';
+    const governed = op?.governance && typeof op.governance === 'object';
+    if (id && ((triggersEnabled && governed) || typeof op.outputMergeTransformation !== 'string') && !machineCatalog.has(id)) {
+      wanted.add(id);
+    }
+  }
+  for (const id of [...wanted].sort()) {
+    try {
+      const response = await reAxios.get(`${REALITY_ENGINE_URL}/api/machines/${encodeURIComponent(id)}`,
+        { validateStatus: () => true });
+      const machine = response.data?.machine;
+      if (machine && typeof machine === 'object') {
+        machineCatalog.set(id, machine as MachineRecord);
+        machineCatalogRefreshedAt = Date.now();
+      } else if (typeof response.data?.error !== 'string') {
+        machineCatalogFailed.add(id);
+      }
+    } catch {
+      machineCatalogFailed.add(id);
     }
   }
 }
-// Best-effort initial fetch + 60s refresh.  Both are async so PE boot is
-// never blocked on RE availability.
-void refreshMachineCatalog();
-setInterval(refreshMachineCatalog, 60_000).unref();
+
+// ── The machines' mutation Sources (SURFACE_SPEC "Re-deployment", #972) ────
+// POST /api/machines/:id/mutation hands the body to the RE to prepare, unread;
+// after the RE answers step k the Source asks for the swaps, drops the
+// machine's cache entry, and presents 1.0 once on the machine's notification
+// cell in ISRE(k+1). It never writes 0.0: the machine's clearer ends the
+// notice. As C++ inject_mutations.
+interface MutationSource { id: string; machineId: string; cell: number; queue: string[]; presenting: boolean; swapsRefused: number }
+const mutationSources = new Map<string, MutationSource>();
+function mutationSourceId(name: string): string {
+  return `mutation-${createHash('sha256').update(name, 'utf8').digest('hex').slice(0, 16)}`;
+}
+function reRefusalStatus(answer: any): number {
+  const e = typeof answer?.error === 'string' ? answer.error : '';
+  if (e === 'Machine not found') return 404;
+  if (e.startsWith('a clone') || e.startsWith('no prepared form')) return 409;
+  if (e.includes('not disjoint') || e.includes("keeps the machine's name")) return 422;
+  return 400;
+}
+async function injectMutations(): Promise<void> {
+  for (const [name, src] of [...mutationSources.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (src.presenting) {
+      engine.removeSource(src.id);
+      src.presenting = false;
+    }
+    if (src.queue.length === 0) continue;
+    const queue = src.queue;
+    src.queue = [];
+    let swapped = false;
+    for (const digest of queue) {
+      try {
+        const r = await reAxios.post(`${REALITY_ENGINE_URL}/api/machines/${encodeURIComponent(name)}/swap`, { digest },
+          { validateStatus: () => true });
+        if (r.data?.success === true) swapped = true;
+        else src.swapsRefused++;
+      } catch {
+        src.swapsRefused++;
+      }
+    }
+    if (!swapped) continue;
+    machineCatalog.delete(src.machineId);
+    engine.removeSource(src.id);
+    const now = Date.now();
+    engine.addSource({
+      id: src.id, type: 'sensor', name: `mutation: ${name}`, sensorId: src.id,
+      region: { offset: src.cell, length: 1 }, active: true, origin: 'mutation',
+      lastValue: [1], lastUpdated: now, lastWriteAt: now, writeCount: 1, ttlMs: 86_400_000,
+    } as any);
+    src.presenting = true;
+  }
+}
 
 // Dispatch ledger — in-memory ring shared between the trigger dispatcher
 // (which appends on each envelope) and the Phase-3 `/api/dispatch/*` routes
@@ -409,6 +505,7 @@ const triggerDispatcher = new Dispatcher(
   },
   {
     getMachine: (id) => machineCatalog.get(id),
+    fillFailed: (id) => machineCatalogFailed.has(id),
     catalogState: () => ({ refreshedAt: machineCatalogRefreshedAt, size: machineCatalog.size }),
     broadcast: (evt) => broadcast(evt),
     ledger: dispatchLedger,
@@ -659,6 +756,12 @@ async function doPush(): Promise<PushResult> {
     if (Array.isArray(returnedPs) && returnedPs.length >= engine.vectorSize) {
       engine.updateFromPerceptualSpace(returnedPs);
     }
+    // The binding cache, filled for this step, then the mutation Sources:
+    // step k has committed and ISRE(k+1) is not yet presented (#972).
+    await fillMachineCatalog(step);
+    await injectMutations();
+    // The step's K-line facts go to the frame starter, off the push path (#972).
+    frameStarter.enqueue(step);
     // The OSRE cells this push produced (ARBITER_CONTRACT.md §4.4b).
     engine.setOsreFold(osreFoldCellsWithMachine(step, (id) => machineCatalog.get(id)));
 
@@ -1181,8 +1284,48 @@ app.get('/api/state', (_req: Request, res: Response) => {
 // Wire-compatible with RealityEngine_CPP `integration_status()`.  See
 // docs/INTEGRATION_ROADMAP.md §Phase 0 for the response shape and
 // Appendix A for the cross-engine contract.
+const a2aService = new A2AService(peClock.instance, PORT);
+
+function updateDispatchStatusFromA2A(dispatchId: string, status: string): void {
+  const updated = dispatchLedger.update(dispatchId, { status });
+  if (updated) broadcast(dispatchLedger.toUpdatedEvent(updated));
+}
+
 app.get('/api/integrations/status', (_req: Request, res: Response) => {
   res.json(integrationStatus(integrationRegistry));
+});
+
+app.get('/.well-known/agent-card.json', (req: Request, res: Response) => {
+  const host = req.header('host');
+  const baseUrl = host ? `https://${host}` : undefined;
+  res.json(a2aService.agentCard(baseUrl));
+});
+
+app.post('/a2a', (req: Request, res: Response) => {
+  const headersLower: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    headersLower[k.toLowerCase()] = Array.isArray(v) ? v.join(',') : v;
+  }
+  const [status, body] = a2aService.handleRpc(headersLower, req.body, updateDispatchStatusFromA2A);
+  res.status(status).json(body);
+});
+
+app.get('/api/integrations/a2a/status', (_req: Request, res: Response) => {
+  res.json(a2aService.statusJson());
+});
+
+app.get('/api/integrations/a2a/asks', (req: Request, res: Response) => {
+  const statusFilter = typeof req.query['status'] === 'string' ? req.query['status'] : undefined;
+  res.json(a2aService.listAsks(statusFilter));
+});
+
+app.post('/api/integrations/a2a/asks/:id', (req: Request, res: Response) => {
+  const [status, body] = a2aService.resolveAsk(
+    pathParam(req, 'id'),
+    req.body,
+    updateDispatchStatusFromA2A,
+  );
+  res.status(status).json(body);
 });
 
 // Trigger dispatcher status (Phase 2) — counters and config.  Wire-
@@ -2248,7 +2391,18 @@ app.post('/api/auto/stop', (_req: Request, res: Response) => {
 
 // Update engine configuration (matchAlgorithm etc.)
 app.patch('/api/config', async (req: Request, res: Response) => {
-  const { matchAlgorithm } = req.body;
+  const { matchAlgorithm, frameStarter: starterRole, frameOracle, frameSelect } = req.body;
+  // The frame starter (#972), applied first: a refusal changes nothing.
+  if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null || (frameSelect ?? null) !== null) {
+    try {
+      if ((frameSelect ?? null) !== null) frameStarter.setSelect(frameSelect);
+      if ((starterRole ?? null) !== null || (frameOracle ?? null) !== null) await frameStarter.set(starterRole, frameOracle);
+    } catch (e) {
+      const status = e instanceof StarterRefusal ? e.status : 500;
+      res.status(status).json({ error: (e as Error).message });
+      return;
+    }
+  }
   if (matchAlgorithm !== undefined) {
     if (matchAlgorithm !== 'gte' && matchAlgorithm !== 'equals') {
       res.status(400).json({ error: 'matchAlgorithm must be "gte" or "equals"' });
@@ -2257,7 +2411,15 @@ app.patch('/api/config', async (req: Request, res: Response) => {
     engine.setMatchAlgorithm(matchAlgorithm as MatchAlgorithm);
     await saveAndBroadcast();
   }
-  res.json({ success: true, matchAlgorithm: engine.matchAlgorithm });
+  res.json({ success: true, matchAlgorithm: engine.matchAlgorithm,
+    frameStarter: frameStarter.role, frameOracle: frameStarter.oracle || null, frameSelect: frameStarter.select });
+});
+
+// The frame starter (SURFACE_SPEC "Frame starter", #972).
+app.get('/api/frames/started', (_req: Request, res: Response) => { res.json(frameStarter.started()); });
+app.post('/api/frames/requests', async (req: Request, res: Response) => {
+  const { status, body } = await frameStarter.request(req.body ?? {});
+  res.status(status).json(body);
 });
 
 // Reset engine step counter and test source indices
@@ -2578,6 +2740,28 @@ app.get('/api/integrations/carekit/example', (_req: Request, res: Response) => {
 });
 
 // Machine listing — proxy from Reality Engine for use in the add-source form
+app.post('/api/machines/:id/mutation', async (req: Request, res: Response) => {
+  const seg = encodeURIComponent(String(req.params.id));
+  try {
+    const named = (await reAxios.get(`${REALITY_ENGINE_URL}/api/machines/${seg}/prepared`, { validateStatus: () => true })).data;
+    if (typeof named?.machine !== 'string') return res.status(404).json({ error: 'Machine not found' });
+    if (typeof named.notificationCell !== 'number') return res.status(409).json({ error: 'machine declares no notification cell' });
+    const answer = (await reAxios.post(`${REALITY_ENGINE_URL}/api/machines/${seg}/prepare`, req.body ?? {},
+      { validateStatus: () => true })).data;
+    if (typeof answer?.digest !== 'string') return res.status(reRefusalStatus(answer)).json(answer);
+    const name: string = named.machine;
+    const src = mutationSources.get(name)
+      ?? { id: mutationSourceId(name), machineId: '', cell: -1, queue: [], presenting: false, swapsRefused: 0 };
+    src.machineId = typeof named.id === 'string' ? named.id : '';
+    src.cell = named.notificationCell;
+    src.queue.push(answer.digest);
+    mutationSources.set(name, src);
+    return res.status(202).json({ success: true, machine: name, digest: answer.digest, source: src.id });
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message ?? String(err) });
+  }
+});
+
 app.get('/api/machines', async (_req: Request, res: Response) => {
   try {
     const response = await reAxios.get(`${REALITY_ENGINE_URL}/api/machines`);

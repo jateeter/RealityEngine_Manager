@@ -41,6 +41,12 @@ export interface DispatcherDeps {
    * PE cycle stays clean when the catalog is still warming up.
    */
   getMachine: (machineId: string) => MachineRecord | undefined;
+  /**
+   * True when the binding cache could not be filled for this machine this
+   * step (option A, RealityEngine_CI#972): the drop says nothing about its
+   * binding. Without it, a machine missing before any fill is counted cold.
+   */
+  fillFailed?: (machineId: string) => boolean;
   /** WebSocket broadcaster.  Receives the parsed event object. */
   broadcast: (event: Record<string, unknown>) => void;
   /** Now-ms supplier.  Injectable for deterministic tests. */
@@ -142,7 +148,7 @@ export class Dispatcher {
           continue;
         }
         const machine = this.deps.getMachine(op.machineId);
-        if (!machine && this.catalog().refreshedAt === 0) {
+        if (!machine && (this.deps.fillFailed ? this.deps.fillFailed(op.machineId) : this.catalog().refreshedAt === 0)) {
           this.droppedCatalogCold++;
           continue;
         }

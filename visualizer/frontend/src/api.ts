@@ -8,7 +8,11 @@ import {
   EngineActive,
   PEState,
   PEIntegrationsStatus,
+  PEA2AStatus,
+  PEA2AAsksResponse,
+  PEA2AResolveAskResponse,
   EngineRegistry,
+  FrameStarterStatus,
   PEFullState,
   PEPushResult,
   PEMatchAlgorithm,
@@ -39,13 +43,13 @@ export const api = {
   },
 
   // ── Engine instances (RealityEngine_CI#963 launch hook) ───────────────────
-  /** Start a follower (rust | go) in the running universe; CI builds and starts it. */
+  /** Start a rust or go voter in the running universe; CI builds and starts it. */
   async addEngineInstance(runtime: string): Promise<EngineInstance> {
     const response = await http.post('/api/engines/instances', { runtime }, { timeout: 15 * 60_000 });
     return response.data.instance;
   },
 
-  /** Stop a follower and remove it from the instance registry. */
+  /** Stop a rust or go instance and remove it from the instance registry. */
   async removeEngineInstance(id: string): Promise<void> {
     await http.delete(`/api/engines/instances/${encodeURIComponent(id)}`, { timeout: 120_000 });
   },
@@ -102,7 +106,47 @@ export const api = {
     return response.data;
   },
 
+  async getPEA2AStatus(): Promise<PEA2AStatus> {
+    const response = await http.get('/api/pe/integrations/a2a/status');
+    return response.data;
+  },
+
+  async getPEA2AAsks(status?: string): Promise<PEA2AAsksResponse> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const response = await http.get(`/api/pe/integrations/a2a/asks${qs}`);
+    return response.data;
+  },
+
+  async resolvePEA2AAsk(
+    askId: string,
+    decision: 'approve' | 'deny',
+    approver: string,
+    reason?: string,
+  ): Promise<PEA2AResolveAskResponse> {
+    const response = await http.post(`/api/pe/integrations/a2a/asks/${encodeURIComponent(askId)}`, {
+      decision,
+      approver,
+      ...(reason ? { reason } : {}),
+    });
+    return response.data;
+  },
+
   // ── Multi-engine registry ─────────────────────────────────────────────────
+  // Visualizer Settings › Agentic workflow (RealityEngine_CI#972).
+  async getFrameStarters(): Promise<{ instances: FrameStarterStatus[] }> {
+    return (await http.get('/api/frame-starter')).data;
+  },
+
+  async setFrameStarter(id: string, frameStarter: string, frameOracle: string | null): Promise<FrameStarterStatus> {
+    const body = frameStarter === 'delegate' ? { frameStarter, frameOracle } : { frameStarter };
+    return (await http.put(`/api/frame-starter/${encodeURIComponent(id)}`, body)).data;
+  },
+
+  /** Sets every PE's frame selection, read back per PE. */
+  async setFrameSelect(frameSelect: Array<{ machine: string; sequence?: string }>): Promise<{ instances: FrameStarterStatus[] }> {
+    return (await http.put('/api/frame-starter/select', { frameSelect })).data;
+  },
+
   async getEngines(): Promise<EngineRegistry> {
     const response = await http.get('/api/engines');
     return response.data;

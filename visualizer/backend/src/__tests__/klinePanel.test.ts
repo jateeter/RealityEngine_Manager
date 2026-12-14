@@ -90,12 +90,15 @@ describe('the panel: both halves through the engines\' own controls', () => {
     expect(s.role).toBe('voter');
     expect(s.re).toMatchObject({ supported: true, capture: false, feedbackHops: 3, open: 2 });
     expect(s.pe).toMatchObject({ supported: true, capture: false, taxonomy: 're-source-kinds/2' });
-    expect((await instanceStatus(e.http(), inst('rust-1', 'rust', { role: 'follower' }))).role).toBe('follower');
+    expect((await instanceStatus(e.http(), inst('rust-1', 'rust'))).role).toBe('voter');
+    expect((await instanceStatus(e.http(), inst('go-1', 'go'))).role).toBe('voter');
+    expect((await instanceStatus(e.http(), inst('next-1', 'next', { role: 'follower' }))).role).toBe('follower');
+    expect((await instanceStatus(e.http(), inst('ts-1', 'ts'))).role).toBe('follower');
   });
 
   it('marks a half that does not capture unsupported, never off', async () => {
     const e = new Engine(RE, PE, false, false);
-    const s = await instanceStatus(e.http(), inst('go-1', 'go', { role: 'follower' }));
+    const s = await instanceStatus(e.http(), inst('go-1', 'go'));
     expect(s.re.supported).toBe(false);
     expect(s.pe.supported).toBe(false);
     expect(s.re.capture).toBeUndefined();

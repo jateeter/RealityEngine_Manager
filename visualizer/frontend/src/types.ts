@@ -321,6 +321,63 @@ export interface PEIntegrationsStatus {
   [key: string]: PEIntegrationEntry | undefined;
 }
 
+export interface PEA2AStatus {
+  participation: 'active' | 'not-active' | string;
+  enabled: boolean;
+  reA2aVersion: string;
+  a2aVersion: string;
+  acsVersion: string;
+  policyDigest?: string | null;
+  policyError?: string | null;
+  directory?: {
+    path: string;
+    agentCount: number;
+    agents?: string[];
+  };
+  openSessions?: number;
+  telemetry?: {
+    dispatchesTotal: number;
+    dispatchesDelivered: number;
+    dispatchesParked: number;
+    dispatchesFailed: number;
+    ingressTotal: number;
+    ingressCommitted: number;
+    mcpCallsTotal: number;
+  };
+  agbom?: {
+    reA2aVersion: string;
+    a2aVersion: string;
+    acsVersion: string;
+    mcpWrapped: boolean;
+    tlsProfile: string;
+  };
+  instanceUuid?: string;
+}
+
+export interface PEA2AAsk {
+  askId: string;
+  dispatchId: string;
+  sessionId: string;
+  hook: string;
+  reason?: string;
+  requestHash?: string | null;
+  policyDigest?: string | null;
+  preparer: string;
+  status: 'pending' | 'approved' | 'denied' | string;
+  approver?: string;
+  resolvedAt?: number;
+  resolutionReason?: string;
+}
+
+export interface PEA2AAsksResponse {
+  asks: PEA2AAsk[];
+}
+
+export interface PEA2AResolveAskResponse {
+  success: boolean;
+  ask: PEA2AAsk;
+}
+
 // ── Multi-engine registry (/api/engines) ──────────────────────────────────
 
 export interface EngineInstance {
@@ -336,6 +393,21 @@ export interface EngineInstance {
   status: 'running' | 'stopped' | string;
   /** `follower` for a conformance follower (Rust, Go): it never votes (QUORUM_CONTRACT.md section 1). */
   role?: 'follower' | string;
+}
+
+/** One PE's frame starter (RealityEngine_CI#972), as GET /api/frame-starter reads it. */
+export interface FrameStarterStatus {
+  id: string;
+  runtime: string;
+  role: 'voter' | 'follower';
+  supported: boolean;
+  starter?: 'off' | 'self' | 'oracle' | 'delegate';
+  oracle?: string | null;
+  /** Which K-lines are framed: none unless selected (owner, 2026-12-04). */
+  select?: Array<{ machine: string; sequence?: string }>;
+  counts?: { started: number; resumed: number; closed: number; concurrences: number; divergences: number;
+             undelivered: number; pending: number; errors: number };
+  error?: string;
 }
 
 export interface EngineRegistry {

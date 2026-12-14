@@ -16,8 +16,9 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
+import { httpsUrl } from './https-url';
 
-const VIZ_URL = process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173';
+const VIZ_URL = httpsUrl(process.env.VIZ_FRONTEND_URL ?? 'https://localhost:5173');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
