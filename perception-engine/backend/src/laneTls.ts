@@ -19,6 +19,12 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import type { AxiosInstance } from 'axios';
 
 export const PROFILE_SUITES = 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256';
+// The TLS 1.3 signature schemes every lane context offers and accepts, in order:
+// the localAssetStorageStack lifecycle library's transport-profile/signature-algorithms
+// entry (owner, 2026-12-14: no endpoint offers its TLS library's default). Node's
+// `sigalgs` sets both the handshake list and a server's CertificateRequest list.
+// RealityEngine_CI scripts/check-transport-signatures.py holds it to the entry.
+export const PROFILE_SIGALGS = 'ECDSA+SHA256:ECDSA+SHA384:ECDSA+SHA512:ed25519:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512';
 export const GROUPS_PQ = 'X25519MLKEM768:X25519:secp384r1';
 export const GROUPS_FALLBACK = 'X25519:secp384r1';
 export const CLIENT_CERTIFICATE_REQUIRED = '{"error":"client certificate required"}';
@@ -65,7 +71,7 @@ export function profileGroups(): string {
 }
 
 function profile(): tls.SecureContextOptions {
-  return { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ciphers: PROFILE_SUITES, ecdhCurve: profileGroups() };
+  return { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ciphers: PROFILE_SUITES, ecdhCurve: profileGroups(), sigalgs: PROFILE_SIGALGS };
 }
 
 function read(path: string, what: string): Buffer {
