@@ -5,12 +5,13 @@
 // and tls.connect for the refusals.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { execSync } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as https from 'https';
 import * as tls from 'tls';
+import * as net from 'net';
 import type { AddressInfo } from 'net';
 import axios from 'axios';
 import * as lane from '../laneTls.js';
@@ -180,5 +181,58 @@ describe('per-source device certificates (owner, 2026-11-12)', () => {
     expect(lane.deviceSource({}, { source: 'pim', bridgeId: 'phone' })).toBe('pim');
     expect(lane.deviceSource({}, { source: '', bridgeId: 'phone' })).toBe('phone');
     expect(lane.deviceSource(undefined, undefined)).toBe('healthkit-ios-bridge');
+  });
+});
+
+// The signature list on the wire (RealityEngine_CI#1059). OpenSSL 3's s_client
+// prints the CertificateRequest's list and s_server -www echoes the ClientHello's;
+// LibreSSL prints neither. Spawned, never execSync: the servers share this event loop.
+describe('the signature list on the wire (RealityEngine_CI#1059)', () => {
+  const legacy: Record<string, string> = {
+    'ECDSA+SHA256': 'ecdsa_secp256r1_sha256', 'ECDSA+SHA384': 'ecdsa_secp384r1_sha384',
+    'ECDSA+SHA512': 'ecdsa_secp521r1_sha512', 'RSA-PSS+SHA256': 'rsa_pss_rsae_sha256',
+    'RSA-PSS+SHA384': 'rsa_pss_rsae_sha384', 'RSA-PSS+SHA512': 'rsa_pss_rsae_sha512',
+    'RSA+SHA256': 'rsa_pkcs1_sha256', 'RSA+SHA384': 'rsa_pkcs1_sha384', 'RSA+SHA512': 'rsa_pkcs1_sha512',
+    Ed25519: 'ed25519',
+  };
+  const schemes = (text: string, label: string): string[] | undefined => {
+    const line = text.split('\n').find((l) => l.startsWith(label));
+    return line?.slice(label.length).trim().split(':').map((n) => legacy[n] ?? n);
+  };
+  const profileSchemes = lane.PROFILE_SIGALGS.split(':').map((n) => legacy[n] ?? n);
+  const openssl3 = (() => {
+    try { return execSync(`${openssl} version`, { stdio: 'pipe' }).toString().startsWith('OpenSSL 3'); } catch { return false; }
+  })();
+
+  it.skipIf(!openssl3)('a listener requests the profile list for the client certificate', async () => {
+    const out = await new Promise<string>((resolve) => {
+      const p = spawn(openssl, ['s_client', '-tls1_3', '-connect', `127.0.0.1:${rePort}`, '-servername', 'localhost',
+        '-CAfile', f('ca.crt'), '-cert', f('ts-pe.chain'), '-key', f('ts-pe.key')], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let text = '';
+      p.stdout.on('data', (d) => { text += d.toString(); });
+      p.on('close', () => resolve(text));
+    });
+    expect(schemes(out, 'Requested Signature Algorithms:')).toEqual(profileSchemes);
+  });
+
+  it.skipIf(!openssl3)('the lane client offers the profile list', async () => {
+    const port = await new Promise<number>((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as AddressInfo).port; s.close(() => resolve(p)); });
+    });
+    const server = spawn(openssl, ['s_server', '-tls1_3', '-accept', `127.0.0.1:${port}`, '-cert', f('ts-pe.chain'),
+      '-key', f('ts-pe.key'), '-CAfile', f('ca.crt'), '-Verify', '1', '-www'], { stdio: 'ignore' });
+    try {
+      let page = '';
+      for (let i = 0; i < 50 && !page; i++) {
+        try {
+          page = (await axios.get(`https://127.0.0.1:${port}/`, { responseType: 'text', transformResponse: (d) => d })).data;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      expect(schemes(page, 'Signature Algorithms:')).toEqual(profileSchemes);
+    } finally {
+      server.kill();
+    }
   });
 });
