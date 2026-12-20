@@ -244,4 +244,20 @@ describe('Ledger — JSONL persistence', () => {
     expect(l.size()).toBe(DEFAULT_CAPACITY);
     expect(l.list()[0]!.id).toBe('44');   // 300 - 256
   });
+
+  it('clear() empties memory and truncates persisted JSONL', () => {
+    const path = join(workDir, 'ledger.jsonl');
+    const l = new Ledger({ persistencePath: path });
+    l.append(record('a'));
+    l.append(record('b'));
+    expect(l.size()).toBe(2);
+
+    l.clear();
+    expect(l.size()).toBe(0);
+    expect(l.list()).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe('');
+
+    const reloaded = new Ledger({ persistencePath: path });
+    expect(reloaded.size()).toBe(0);
+  });
 });

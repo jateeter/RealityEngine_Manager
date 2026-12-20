@@ -18,7 +18,7 @@
  * C++ `update_dispatch_record` behaviour.
  */
 
-import { appendFileSync, existsSync, readFileSync } from 'fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 
@@ -70,6 +70,22 @@ export class Ledger {
   append(record: DispatchRecord): void {
     this.insert(record);
     this.persist(record);
+  }
+
+  /** Empty the in-memory ledger (and truncate persistence file, if configured). */
+  clear(): void {
+    this.records.clear();
+    this.order.length = 0;
+    if (this.persistencePath) {
+      try {
+        writeFileSync(this.persistencePath, '', 'utf8');
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[dispatch.ledger] failed to clear ${this.persistencePath}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   /** Snapshot in insertion order, oldest first. */
