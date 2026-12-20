@@ -2435,9 +2435,12 @@ app.post('/api/reset', (req: Request, res: Response) => {
   const fromQuery = req.query['clearAudit'];
   const fromBody = (req.body as { clearAudit?: unknown } | undefined)?.clearAudit;
   const clearAudit =
-    fromQuery === 'true' || fromQuery === '1' || fromBody === true || fromBody === 'true';
+    fromQuery === 'true' || fromQuery === '1' || fromBody === true || fromBody === 'true' || fromBody === '1';
   resetAndBroadcast();
-  if (clearAudit) clearSemanticAudit();
+  if (clearAudit) {
+    clearSemanticAudit();
+    dispatchLedger.clear();
+  }
   res.json({ success: true, auditCleared: clearAudit });
 });
 
