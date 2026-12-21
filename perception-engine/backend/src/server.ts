@@ -1,3 +1,5 @@
+import { CloneError, cloneList, cloneIdentity, cloneGenerations, cloneCompletion, normalizationRules, composeCloneFanout } from './cloneComposition.js';
+import type { Clone } from './cloneComposition.js';
 import { createHash } from 'node:crypto';
 import { FrameStarter, StarterRefusal } from './frameStarter.js';
 import { osreFoldCellsWithMachine } from './osreFold.js';
@@ -680,17 +682,48 @@ function scheduleSensorBroadcast(): void {
 //      WebSocket clients.  This step is fire-and-forget: it never blocks
 //      the perception loop or the HTTP caller, and its failure is non-fatal.
 
+let committedClones: Clone[] = [];
+const cloneDefinitionCache = new Map<string, Record<string, any>>();
+async function liveClones(): Promise<Clone[]> {
+  return cloneList((await reAxios.get(`${REALITY_ENGINE_URL}/api/engine/clones`)).data);
+}
+async function cloneDefinitions(clones: Clone[]): Promise<Map<string, Record<string, any>>> {
+  const out = new Map<string, Record<string, any>>();
+  const live = new Set(clones.map(cloneIdentity));
+  for (const key of cloneDefinitionCache.keys()) if (!live.has(key)) cloneDefinitionCache.delete(key);
+  for (const c of clones) {
+    const key = cloneIdentity(c);
+    let m = cloneDefinitionCache.get(key);
+    if (!m) {
+      const data = (await reAxios.get(`${REALITY_ENGINE_URL}/api/machines/${encodeURIComponent(c.cloneId)}/export`)).data;
+      m = data.machine ?? data;
+      normalizationRules(c, m!); // validate before any step is committed
+      cloneDefinitionCache.set(key, m!);
+    }
+    out.set(c.cloneId,m!);
+  }
+  return out;
+}
 async function doPush(): Promise<PushResult> {
+  try {
+  const clones = await liveClones();
+  const definitions = await cloneDefinitions(clones);
+  const valid = new Set(clones.map(cloneIdentity));
+  for (const source of engine.getSources()) {
+    if (source.type === 'sensor' && source.sensorId.startsWith('clone-completion:') && !valid.has(source.sensorId.slice('clone-completion:'.length))) engine.removeSource(source.id);
+  }
+  const prior = new Set(committedClones.map(cloneIdentity));
+  for (const c of [...committedClones,...clones]) if (!valid.has(cloneIdentity(c)) || !prior.has(cloneIdentity(c))) engine.clearCloneBlock(c.block.offset);
   const vector = engine.assembleVector();
   // The push is the transition: record what this assembly resolved. A read of
   // /api/state assembles too, and must not count (ARBITER_CONTRACT.md §4.4b).
   engine.recordContention();
 
-  try {
     // Direct call to the Reality Engine — bypasses the visualizer entirely.
     // RE returns the step object directly (not wrapped in {success, step}).
     const response = await reAxios.post(`${REALITY_ENGINE_URL}/api/perceive`, {
       vector,
+      cloneGenerations: cloneGenerations(clones),
       matchAlgorithm: engine.matchAlgorithm,
       // Ask for what this push consumes, not for everything the step can
       // describe. Two fields drive the result:
@@ -754,7 +787,8 @@ async function doPush(): Promise<PushResult> {
     // state so that machine outputs written this step carry forward into the next push.
     const returnedPs: number[] | undefined = step?.perceptualSpace;
     if (Array.isArray(returnedPs) && returnedPs.length >= engine.vectorSize) {
-      engine.updateFromPerceptualSpace(returnedPs);
+      engine.updateFromPerceptualSpace(composeCloneFanout(returnedPs, clones, definitions));
+      committedClones = clones;
     }
     // The binding cache, filled for this step, then the mutation Sources:
     // step k has committed and ISRE(k+1) is not yet presented (#972).
@@ -2302,7 +2336,16 @@ app.post('/api/integrations/healthkit/ingest', handleHealthKitIngest);
 // resolves a sourceMappingId (or inline mapping) and routes through
 // ingestSignal().  Default behaviour is commit-only (triggerPush:false).
 app.post('/api/integrations/completions', async (req: Request, res: Response) => {
-  const resolved = resolveCompletion(req.body as CompletionRequest, integrationRegistry);
+  let routed = req.body;
+  try {
+    if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'cloneId') || Object.prototype.hasOwnProperty.call(req.body ?? {}, 'generation')) {
+      routed = cloneCompletion(req.body, await liveClones())!;
+    }
+  } catch (err) {
+    res.status(err instanceof CloneError ? err.status : 502).json({error: err instanceof Error ? err.message : 'clone lookup failed'});
+    return;
+  }
+  const resolved = resolveCompletion(routed as CompletionRequest, integrationRegistry);
   if (!resolved.ok) {
     res.status(resolved.status).json({ error: resolved.error });
     return;

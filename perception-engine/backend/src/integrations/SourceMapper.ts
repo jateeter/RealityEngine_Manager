@@ -25,6 +25,9 @@ import type { RegistryState, SourceMapping } from './types.js';
 // ── Public request / result shapes ──────────────────────────────────────────
 
 export interface CompletionRequest {
+  /** A clone completion names both fields; its live allocation supplies the region. */
+  cloneId?: string;
+  generation?: number;
   // Identity / correlation
   provider?: string;
   agent?: string;
