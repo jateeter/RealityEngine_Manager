@@ -681,6 +681,11 @@ export class PerceptionEngine {
    * push so that machine outputs written during the merge phase are visible to
    * the next assembleVector() call.
    */
+  clearCloneBlock(offset: number): void {
+    this.persistentVector.fill(0, offset, Math.min(this.vectorSize, offset + 64));
+    for (let i = offset; i < offset + 64; i++) this.osreFold.delete(i);
+  }
+
   updateFromPerceptualSpace(ps: number[]): void {
     // The RE grows its perceptual space to fit every loaded machine's mapping,
     // so it may return a vector longer than ours — adopt that length instead of
