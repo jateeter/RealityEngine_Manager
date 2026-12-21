@@ -868,8 +868,8 @@ function resetAndBroadcast(): void {
 // On PE startup (and on demand via POST /api/sources/bootstrap-from-machines),
 // fetch the machine list from the Reality Engine and create one `test` source
 // per machine.inputSequences entry.  Each created source defaults to
-// active: true and loop: true so that every test sequence drives the
-// perception loop without operator intervention.
+// active: true with loop derived from recur, ready for explicit pushes.
+// Bootstrapping never starts the automatic push driver.
 //
 // Idempotent: the composite key (machineId, sequenceName) is checked against
 // existing sources before insert, so re-runs after restart (with persisted
@@ -1067,17 +1067,9 @@ async function bootstrapWithRetry(maxAttempts: number = 60, delayMs: number = 20
       if (result.errors.length > 0) {
         for (const e of result.errors) console.warn(`[bootstrap] ${e}`);
       }
-      // Start the push loop so machine test sequences actually advance and
-      // recur.  Sources are created with loop derived from their recur field
-      // (default true); advance() resets the step counter at the sequence
-      // boundary.  Skip if the operator already started the timer manually.
-      const loopingSources = engine.getSources().filter(
-        (s): s is TestSourceConfig => s.type === 'test' && s.active && (s as TestSourceConfig).loop !== false,
-      );
-      if (loopingSources.length > 0 && autoTimer === null) {
-        startAuto(autoIntervalMs);
-        console.log(`[bootstrap] auto-push started (${autoIntervalMs}ms) — ${loopingSources.length} machine source(s) will recur`);
-      }
+      // Interning the corpus supplies seed material; it does not authorize a
+      // clock driver. Only explicit /api/push or /api/auto/start requests may
+      // advance the run (#398), as on the voting PEs.
       return;
     } catch (err: any) {
       if (attempt === maxAttempts) {
@@ -2880,5 +2872,6 @@ server.listen(PORT, HOST, () => {
   console.log(`  Reality Engine : ${REALITY_ENGINE_URL}`);
   // Fire and forget — bootstrap polls the RE until reachable, then materializes
   // a test source per machine inputSequence.  Never blocks listen().
-  void bootstrapWithRetry();
+  const bootstrap = (process.env['PE_SOURCE_BOOTSTRAP'] ?? '').trim().toLowerCase();
+  if (!['off', '0', 'false', 'no'].includes(bootstrap)) void bootstrapWithRetry();
 });
