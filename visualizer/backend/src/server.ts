@@ -75,6 +75,7 @@ interface EngineInstance {
   pid_pe: number | null;
   started_at: string;
   status: string;
+  instance_uuid?: string;
 }
 
 let engineInstances: EngineInstance[] = [];

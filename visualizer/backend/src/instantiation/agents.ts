@@ -18,6 +18,8 @@ import { createHash } from 'crypto';
 export interface AgentDispatch {
   frameId: string;
   continuationId: string;
+  /** The continuation's generation, as the lifecycle holds it (re-a2a-v0.1 § 6.5, V-X5). */
+  generation: number;
   capability: string;
   scopes: string[];
   clone: { cloneId: string; engineId: string; templateId: string; envelopeId: string };

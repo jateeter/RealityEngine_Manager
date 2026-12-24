@@ -56,7 +56,7 @@ export function httpLifecycle(baseUrl: string, engineToken: string, client: Axio
   };
 }
 
-export interface RegistryInstance { id: string; re_url: string; status?: string }
+export interface RegistryInstance { id: string; re_url: string; status?: string; instance_uuid?: string }
 
 export function httpEngines(instances: () => RegistryInstance[], client: AxiosInstance = axios): Engines {
   const re = (engineId: string) => {
@@ -162,22 +162,7 @@ export interface InstantiationConfig {
   /** INSTANTIATION_AGENT=openclaw (ROADMAP phase 8): the gateway and localOpenClawStack's clone-agents CLI. */
   openclaw: { gatewayUrl: string; token: string; cli: string };
   /** INSTANTIATION_AGENT=a2a (GOV-R21, GOV-R27): localLangChainStack A2A v1.0 service. */
-  a2a: { baseUrl: string; timeoutMs: number; behaviorMap: Record<string, string> };
-}
-
-function parseBehaviorMap(raw?: string): Record<string, string> {
-  if (!raw?.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === 'string' && v.trim()) out[k] = v.trim();
-      }
-      return out;
-    }
-  } catch { /* fall through */ }
-  return {};
+  a2a: { baseUrl: string; timeoutMs: number };
 }
 
 export function instantiationConfig(env: NodeJS.ProcessEnv = process.env): InstantiationConfig {
@@ -201,8 +186,7 @@ export function instantiationConfig(env: NodeJS.ProcessEnv = process.env): Insta
     },
     a2a: {
       baseUrl: env.INSTANTIATION_A2A_URL || env.A2A_BASE_URL || env.LANGCHAIN_A2A_URL || '',
-      timeoutMs: Number(env.INSTANTIATION_A2A_TIMEOUT_MS ?? 300_000),
-      behaviorMap: parseBehaviorMap(env.INSTANTIATION_A2A_BEHAVIORS)
+      timeoutMs: Number(env.INSTANTIATION_A2A_TIMEOUT_MS ?? 300_000)
     }
   };
 }
@@ -228,7 +212,10 @@ export function mountInstantiation(app: Express, instances: () => RegistryInstan
       a2a: () => {
         const a = config.a2a;
         if (!a.baseUrl) throw new Error('INSTANTIATION_AGENT=a2a needs INSTANTIATION_A2A_URL (or A2A_BASE_URL / LANGCHAIN_A2A_URL)');
-        return new A2AAgent(lifecycle, httpA2AClient(a.baseUrl, client, a.timeoutMs), { behaviorMap: a.behaviorMap });
+        return new A2AAgent(lifecycle, httpA2AClient(a.baseUrl, client, a.timeoutMs), {
+          machineOf: (engineId, cloneId) => engines.machine(engineId, cloneId) as unknown as Promise<Record<string, unknown>>,
+          instanceUuidOf: (engineId) => instances().find((x) => x.id === engineId)?.instance_uuid
+        });
       }
     };
     const make = drivers[config.agent];
