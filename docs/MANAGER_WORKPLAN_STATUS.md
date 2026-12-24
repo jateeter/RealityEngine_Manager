@@ -16,7 +16,7 @@ These are Manager milestone counts, not integrated-suite release certification.
 | #248, tooltip placement and clipping | Closed; [PR #396](https://github.com/jateeter/RealityEngine_Manager/pull/396) merged December 6 | Historical Chromium acceptance: 4/4 specs, 32 hovers, two sizes and 2D/3D; not rerun during clone work |
 | #250, CES arcs and live activity | Closed; [PR #397](https://github.com/jateeter/RealityEngine_Manager/pull/397) merged December 6 | Historical Chromium acceptance: 2/2 specs, 36 checks across C++/Lisp/Scala and 2D/3D; not rerun during clone work |
 | #324, TypeScript PE clone follower | Implemented and measured; [draft PR #464](https://github.com/jateeter/RealityEngine_Manager/pull/464) open | Final authored-fixture gate: 878 checks across five voting PEs plus TypeScript; 403 PE tests, typecheck and build passed. Coordinated review/merge remains; issue stays open |
-| #398, TypeScript run repeatability | [Open](https://github.com/jateeter/RealityEngine_Manager/issues/398); no milestone | Proposed next Manager investigation: isolate autonomous push/timer, source randomness and TTL effects before claiming general dispatch/K-line parity. The explicit-drive clone gate does not resolve this issue |
+| #398, TypeScript run repeatability | Fix prepared; issue remains open pending review/merge | Removed bootstrap-started auto driver and honored boot interning opt-out. Three 30-push runs per participant passed 1,480 checks: 107 dispatches, 597 closed and 11 open K-lines per run on all five voters plus TypeScript. See [verification record](https://github.com/jateeter/RealityEngine_CI/blob/fix/398-pe-repeatability/docs/PE_REPEATABILITY.md); explicit corpus-drive repeatability is distinct from full wire-envelope identity |
 | #393, Universe view | [Open](https://github.com/jateeter/RealityEngine_Manager/issues/393); v0.0.4 | Side-by-side engine/corpus/input/reality-event observation. Remains separate from v0.0.3 closure |
 | #443, Domains view | [Open](https://github.com/jateeter/RealityEngine_Manager/issues/443); no milestone | [Draft #444](https://github.com/jateeter/RealityEngine_Manager/pull/444) is layout/design work, not a delivered view. Workflow progress API/dependencies and owner decisions remain |
 
@@ -70,5 +70,5 @@ Remaining limits and gates:
   claimed merged, deployed, or uniformly hosted-green.
 
 Recommended order: review the coordinated #324 implementation and corpus
-rollout boundary; investigate #398 repeatability; retain #393 in v0.0.4 and
+rollout boundary plus the #398 fix and repeatability evidence; retain #393 in v0.0.4 and
 #443 as design/dependency work until their scope is settled.
