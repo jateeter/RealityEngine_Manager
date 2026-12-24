@@ -704,7 +704,8 @@ async function cloneDefinitions(clones: Clone[]): Promise<Map<string, Record<str
   }
   return out;
 }
-async function doPush(): Promise<PushResult> {
+async function doPush(options: { compact?: boolean } = {}): Promise<PushResult> {
+  const compact = options.compact === true;
   try {
   const clones = await liveClones();
   const definitions = await cloneDefinitions(clones);
@@ -721,42 +722,14 @@ async function doPush(): Promise<PushResult> {
 
     // Direct call to the Reality Engine — bypasses the visualizer entirely.
     // RE returns the step object directly (not wrapped in {success, step}).
+    // SURFACE_SPEC.md ("POST /api/push response shape"): `activeRegions` is
+    // always present; `machineResults` is omitted only when `compact: true`.
     const response = await reAxios.post(`${REALITY_ENGINE_URL}/api/perceive`, {
       vector,
       cloneGenerations: cloneGenerations(clones),
       matchAlgorithm: engine.matchAlgorithm,
-      // Ask for what this push consumes, not for everything the step can
-      // describe. Two fields drive the result:
-      //
-      //   perceptualSpace  written back below, so machine outputs from this
-      //                    step carry into the next push
-      //   mergeBatch       scanned by triggerDispatcher.dispatchStep, one entry
-      //                    per machine that produced output
-      //
-      // machineResults is an observation surface — every consumer is a UI view
-      // (node colouring, tooltips, the push log) or a test. It is also 87% of
-      // the payload, one entry per machine across the whole corpus, and asking
-      // for it costs more than the engine spends computing the step:
-      //
-      //   full              89.4 ms   1.49 MB
-      //   no machineResults 23.8 ms   0.23 MB
-      //
-      // Not a contract change. The runtimes still serve the full step to anyone
-      // who asks; this is the caller declining to ask on the hot path.
-      includeMachineResults: false,
-      // Same class, same reasoning. activeRegions is built by walking
-      // machineResults, so it scales with the corpus rather than with what
-      // fired, and after the line above it was 73% of what remained. Its
-      // consumers are graph overlays and e2e assertions — nothing on this path.
-      //
-      //   full                           89.4 ms   1.49 MB
-      //   no machineResults              23.8 ms   0.23 MB
-      //   + no activeRegions             15.0 ms   0.07 MB
-      //
-      // Supported by all three engines as of RealityEngine_CI#259. An engine
-      // that does not know the flag ignores it and returns the field, which is
-      // the old behaviour rather than a failure.
-      includeActiveRegions: false,
+      includeMachineResults: !compact,
+      includeActiveRegions: true,
     });
     engine.advance();
     // A completed push is the PE's commit (#600).
@@ -1009,8 +982,9 @@ async function bootstrapMachineTestSources(
     const segments: { name: string; length: number }[] = [];
     for (const seq of inputSequences) {
       const events = seq?.events ?? [];
-      if (!seq?.name || events.length === 0) continue;
-      segments.push({ name: seq.name, length: events.length });
+      if (events.length === 0) continue;
+      const segName = seq?.name || 'Test sequence';
+      segments.push({ name: segName, length: events.length });
       for (const v of events) concatVectors.push(v);
     }
     if (concatVectors.length === 0) { reasons.noSequences++; continue; }
@@ -1024,10 +998,10 @@ async function bootstrapMachineTestSources(
 
     const segmentLabel = segments.length === 1
       ? segments[0].name
-      : `${segments.length} sequences (${segments.map(s => s.name).join(', ')})`;
+      : `${segments.length} sequences`;
     const config: Omit<TestSourceConfig, 'id'> = {
       type: 'test',
-      name: `${machineName} · ${segmentLabel}`,
+      name: `${machineName} / ${segmentLabel}`,
       region: { offset, length },
       active: true,
       machineId,
@@ -1035,8 +1009,7 @@ async function bootstrapMachineTestSources(
       sequenceName: segmentLabel,
       segments,
       inputs: concatVectors,
-      // Loop unless every sequence explicitly opts out via recur:false.
-      loop: !inputSequences.every(s => s.recur === false),
+      loop: true,
     };
     engine.addSource(config);
     existingMachineIds.add(machineId);
@@ -1194,37 +1167,9 @@ app.get('/api/metrics', (_req: Request, res: Response) => {
   metric('perception_engine_global_step',          'Engine globalStep counter (push count since start).', 'gauge', engine.globalStep);
   metric('perception_engine_vector_size',          'Configured vector dimension.', 'gauge', engine.vectorSize);
   metric('perception_engine_last_push_ms',         'Wall-clock timestamp of the last successful push (0 if never).', 'gauge', lastPush ?? 0);
-  metric('perception_engine_auto_running',         '1 if auto-push timer is active, 0 otherwise.', 'gauge', autoTimer !== null ? 1 : 0);
-  metric('perception_engine_auto_interval_ms',     'Configured auto-push interval in ms.', 'gauge', autoIntervalMs);
-
-  // MQTT bridge — only emit when the bridge has been booted.  Absent
-  // metrics are easier to read than zero-everywhere counters when the
-  // bridge is intentionally disabled.
-  if (mqttBridge) {
-    const s = mqttBridge.getStats();
-    metric('mqtt_bridge_enabled',              'MQTT bridge is configured (1) or disabled (0).', 'gauge', 1);
-    metric('mqtt_bridge_connected',            'MQTT bridge is currently connected to the broker (1/0).', 'gauge', mqttBridge.isConnected() ? 1 : 0);
-    metric('mqtt_messages_received_total',     'Total MQTT PUBLISH messages received.',          'counter', s.messagesReceived ?? 0);
-    metric('mqtt_messages_mapped_total',       'Total messages successfully mapped to a region.','counter', s.messagesMapped ?? 0);
-    metric('mqtt_messages_rejected_total',     'Total messages rejected by mapping/normalize.',  'counter', s.messagesRejected ?? 0);
-    metric('mqtt_messages_unmatched_total',    'Total messages whose topic matched no rule.',    'counter', s.messagesUnmatched ?? 0);
-    metric('mqtt_pushes_triggered_total',      'Total perceive pushes triggered by MQTT ingest.','counter', s.pushesTriggered ?? 0);
-    metric('mqtt_mappings_loaded',             'Number of mapping rules in the registry.',       'gauge',   mqttBridge.getRegistry().size);
-  } else {
-    metric('mqtt_bridge_enabled',   'MQTT bridge is configured (1) or disabled (0).', 'gauge', 0);
-    metric('mqtt_bridge_connected', 'MQTT bridge is currently connected to the broker (1/0).', 'gauge', 0);
-  }
-
-  // CES paging decisions — placeholder counter so dashboards can be wired
-  // before the per-rule trigger counter is fully instrumented in this
-  // runtime (the RE-side counter under the same name lives at
-  // /api/metrics on the RE).
-  metric('ces_paging_decisions_total', 'Total CES paging decisions emitted (cumulative).', 'counter', 0);
 
   // ── Semantic guardrails (RealityEngine_Machines SEMANTIC_AUDIT_CONTRACT.md)
-  // Corpus-join health per integration plus the escalation guardrail, so the
-  // Grafana dashboard can answer "is every write and dispatch traceable to a
-  // corpus ABox, and did any escalation fire from a non-RED determination?"
+  // Order matches PE_METRICS_CONTRACT.md and all five voter runtimes.
   const manifestPath = resolveManifestPath();
   const manifestMachines = allSemanticIdentities().length;
   metric('semantic_manifest_available', 'Corpus OWL semantics manifest resolved (1/0).', 'gauge',
@@ -1239,6 +1184,8 @@ app.get('/api/metrics', (_req: Request, res: Response) => {
     metric('semantic_perception_events_total',
       're:PerceptionEvent records emitted, by originating integration.',
       'counter', row.events, { integration: row.integration });
+  }
+  for (const row of audit.byIntegration) {
     metric('semantic_perception_events_iri_joined_total',
       'Perception events whose machine resolved to a corpus ABox IRI.',
       'counter', row.joined, { integration: row.integration });
@@ -1254,6 +1201,22 @@ app.get('/api/metrics', (_req: Request, res: Response) => {
     metric('semantic_escalation_dispatches_total',
       'Escalation-class actions dispatched, by RAG status of the determination.',
       'counter', row.count, { rag: row.rag });
+  }
+
+  // MQTT bridge — placed last per PE_METRICS_CONTRACT.md.
+  if (mqttBridge) {
+    const s = mqttBridge.getStats();
+    metric('mqtt_bridge_enabled',              'MQTT bridge is configured (1) or disabled (0).', 'gauge', 1);
+    metric('mqtt_bridge_connected',            'MQTT bridge is currently connected to the broker (1/0).', 'gauge', mqttBridge.isConnected() ? 1 : 0);
+    metric('mqtt_messages_received_total',     'Total MQTT PUBLISH messages received.',          'counter', s.messagesReceived ?? 0);
+    metric('mqtt_messages_mapped_total',       'Total messages successfully mapped to a region.','counter', s.messagesMapped ?? 0);
+    metric('mqtt_messages_rejected_total',     'Total messages rejected by mapping/normalize.',  'counter', s.messagesRejected ?? 0);
+    metric('mqtt_messages_unmatched_total',    'Total messages whose topic matched no rule.',    'counter', s.messagesUnmatched ?? 0);
+    metric('mqtt_pushes_triggered_total',      'Total perceive pushes triggered by MQTT ingest.','counter', s.pushesTriggered ?? 0);
+    metric('mqtt_mappings_loaded',             'Number of mapping rules in the registry.',       'gauge',   mqttBridge.getRegistry().size);
+  } else {
+    metric('mqtt_bridge_enabled',   'MQTT bridge is configured (1) or disabled (0).', 'gauge', 0);
+    metric('mqtt_bridge_connected', 'MQTT bridge is currently connected to the broker (1/0).', 'gauge', 0);
   }
 
   res.type('text/plain').send(lines.join('\n') + '\n');
@@ -2406,8 +2369,8 @@ app.post('/api/integrations/completions', async (req: Request, res: Response) =>
 });
 
 // Manual push
-app.post('/api/push', async (_req: Request, res: Response) => {
-  const result = await doPush();
+app.post('/api/push', async (req: Request, res: Response) => {
+  const result = await doPush({ compact: req.body?.compact === true });
   res.json(result);
 });
 
