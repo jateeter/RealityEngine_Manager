@@ -216,7 +216,7 @@ export class InstantiationController {
     // ── the step ──
     let result: AgentResult;
     try {
-      result = await this.dispatchWithRetries(() => agent.dispatch({ frameId: f.frameId, continuationId: c.continuationId, capability, scopes,
+      result = await this.dispatchWithRetries(() => agent.dispatch({ frameId: f.frameId, continuationId: c.continuationId, generation: c.generation, capability, scopes,
         clone: { cloneId: clone!.cloneId, engineId: next.engineId, templateId: next.templateId, envelopeId: clone!.envelopeId } }), f.frameId);
     } catch (e) {
       await this.release(f.frameId, clone!, true);

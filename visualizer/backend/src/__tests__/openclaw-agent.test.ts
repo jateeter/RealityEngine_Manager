@@ -4,7 +4,7 @@ import { FifoQueue, OpenClawAgent, firstJson, type CloneAgents, type Gateway } f
 
 const CAPABILITY = 'eyJhbGciOiJFZERTQSJ9.capability-for-frame-1.sig';
 const dispatchOf = (over: Partial<AgentDispatch> = {}): AgentDispatch => ({
-  frameId: 'frame-1', continuationId: 'k0', capability: CAPABILITY, scopes: ['frame:read', 'frame:return', 'pod:read'],
+  frameId: 'frame-1', continuationId: 'k0', generation: 0, capability: CAPABILITY, scopes: ['frame:read', 'frame:return', 'pod:read'],
   clone: { cloneId: 'machine-t1.cpp-1.env-1', engineId: 'cpp-1', templateId: 'machine-t1', envelopeId: 'env-1' }, ...over
 });
 

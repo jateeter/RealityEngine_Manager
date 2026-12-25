@@ -72,6 +72,19 @@ The simulated agent sets the pattern that per-clone OpenClaw agents follow
    captures, approves or closes anything; those belong to the dispatcher and
    to people.
 
+## Per-clone A2A agents (`INSTANTIATION_AGENT=a2a`)
+
+`visualizer/backend/src/instantiation/a2a.ts` (RealityEngine_CI#841, re-a2a-v0.1). This is the step agent that startUniverse `--assets` and the release install deploy.
+- **The agent is derived from the clone:** the driver reads the clone from its engine (`GET /api/machines/:cloneId`) and creates an assistant with it (`POST /assistants` with `machine`). localLangChainStack derives the runtime-neutral behavior, as localOpenClawStack derives an OpenClaw agent, and answers the `behaviorId`. Nothing names a behavior.
+- **The message:** `SendMessage` on `/assistants/:id/a2a`, carrying the frame profile (§ 6.3):
+  - `dispatch.instanceUuid` is the engine instance's `instance_uuid` from the instance registry; an instance without one fails the step;
+  - `dispatchId` is the clone's envelope;
+  - `skill` is the derived behavior;
+  - the frame and continuation are copied from the lifecycle, `generation` included.
+  The capability goes in `Authorization` only.
+- **The return:** the task's § 6.4 `return` data part. Its `echo` must equal the frame identity sent, compared canonically; otherwise the step fails and writes nothing. `fail` fails the step. `park` asks for review. The return is written to the frame, which carries it back to the engines as a Source.
+- **The assistant** is deleted after the turn, on failure too.
+
 ## Per-clone OpenClaw agents (`INSTANTIATION_AGENT=openclaw`)
 
 `visualizer/backend/src/instantiation/openclaw.ts` (localAssetStorageStack ROADMAP phase 8, localOpenClawStack#91):
@@ -94,7 +107,8 @@ The simulated agent sets the pattern that per-clone OpenClaw agents follow
 | `LIFECYCLE_URL` | The lifecycle service, for example `https://lifecycle:8443/`. |
 | `LIFECYCLE_ENGINE_TOKEN`, `LIFECYCLE_ENGINE_TOKEN_FILE` | The lifecycle's `engine` service token. |
 | `INSTANTIATION_POLL_MS` | Default 2000. |
-| `INSTANTIATION_AGENT` | `simulated` (default) or `openclaw`. |
+| `INSTANTIATION_AGENT` | `simulated` (default), `openclaw` or `a2a`. |
+| `INSTANTIATION_A2A_URL` | localLangChainStack's base, for `a2a` (also `A2A_BASE_URL`, `LANGCHAIN_A2A_URL`). |
 | `INSTANTIATION_AGENT_RETRIES` | Retries of a failed agent turn within its step. Default 2; `0` fails the step on the first failure. |
 | `INSTANTIATION_AGENT_RETRY_BACKOFF_MS` | The first retry's backoff, doubled for each after it. Default 5000. |
 | `INSTANTIATION_OPENCLAW_URL` | The gateway's http(s) base. Defaults to `OPENCLAW_GATEWAY_URL` (the PE's ACP `ws(s)` URL) in its http(s) form. |
