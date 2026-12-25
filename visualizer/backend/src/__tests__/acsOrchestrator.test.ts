@@ -296,7 +296,8 @@ describe('OWASP ACS Voting-Set (5-of-5) Quorum Orchestrator, Warm Pool & Verdict
 
     const app = express();
     app.use(express.json());
-    mountAcsGuardian(app, { endpoint: ep, orchestrator: orch, useOrchestratorEvaluator: true });
+    // Default mount (without useOrchestratorEvaluator flag) MUST wire evaluatorFromOrchestrator.
+    mountAcsGuardian(app, { endpoint: ep, orchestrator: orch });
 
     const fixture = await profileTlsFixture(app);
     try {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   AcsAuditChain,
   constantTimeHexEqual,
@@ -99,7 +100,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function defaultDeterministicEvaluator(ctx: HookEvalContext): AcsDecisionProposal {
+function resolveMasterKeyFromEnv(): Buffer | null {
+  const keyFile = (process.env['RE_ACS_MASTER_KEY_FILE'] ?? '').trim();
+  const raw = keyFile ? readFileSync(keyFile, 'utf8').trim() : (process.env['RE_ACS_MASTER_KEY'] ?? '').trim();
+  if (!raw) return null;
+  if (/^[0-9a-f]{64,}$/i.test(raw) && raw.length % 2 === 0) {
+    return Buffer.from(raw, 'hex');
+  }
+  return Buffer.from(raw, 'utf8');
+}
+
+function defaultFailClosedEvaluator(ctx: HookEvalContext): AcsDecisionProposal {
   const payload = isPlainObject(ctx.params['payload']) ? ctx.params['payload'] : {};
   if (payload['requiresApproval'] === true) {
     return {
@@ -124,7 +135,11 @@ function defaultDeterministicEvaluator(ctx: HookEvalContext): AcsDecisionProposa
   if (reqDisp === 'deny') {
     return { disposition: 'deny', reason: 'policy denied', reason_code: 'policy_denied' };
   }
-  return { disposition: 'allow', reason: 'default-allow', reason_code: 'allow' };
+  return {
+    disposition: 'deny',
+    reason: 'No ACS vote orchestrator or policy evaluator configured (fail-closed default-deny)',
+    reason_code: 'no_evaluator_configured',
+  };
 }
 
 export interface AcsGuardianOptions {
@@ -164,7 +179,7 @@ export class AcsGuardianEndpoint {
 
   constructor(options: AcsGuardianOptions = {}) {
     this.guardianId = options.guardianId ?? 're-acs-guardian-01';
-    this.masterKey = options.masterKey ?? generateMasterKey();
+    this.masterKey = options.masterKey ?? resolveMasterKeyFromEnv() ?? generateMasterKey();
     this.ready = options.ready ?? this.masterKey.length > 0;
     this.startupError = options.startupError ?? (this.masterKey.length === 0 ? 'Missing master key' : null);
     this.policyDigest = options.policyDigest ?? sha256Jcs({ policyVersion: 'acs-v0.1.5-default' });
@@ -180,7 +195,7 @@ export class AcsGuardianEndpoint {
       now: this.now,
     });
     this.requireIncomingSignature = options.requireIncomingSignature ?? false;
-    this.evaluator = options.evaluator ?? defaultDeterministicEvaluator;
+    this.evaluator = options.evaluator ?? defaultFailClosedEvaluator;
   }
 
   setReady(ready: boolean, reason?: string): void {

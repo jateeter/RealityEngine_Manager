@@ -30,7 +30,9 @@ export function mountAcsGuardian(
 
   if (orchestrator) {
     endpoint.setOrchestratorStatusProvider(() => orchestrator.statusJson());
-    if (options.useOrchestratorEvaluator) {
+    // Endpoint === vote orchestrator by default (fail-closed); only an explicit
+    // `useOrchestratorEvaluator: false` opts out in isolated unit tests.
+    if (options.useOrchestratorEvaluator !== false) {
       endpoint.setEvaluator(evaluatorFromOrchestrator(orchestrator));
     }
   }
