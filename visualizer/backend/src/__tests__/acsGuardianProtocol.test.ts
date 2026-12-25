@@ -131,12 +131,42 @@ describe('OWASP ACS v0.1.5 Guardian Protocol (#385-#388)', () => {
     expect(verifyAcsEnvelope(sessionKey, failClosed)).toBe(true);
   });
 
+  it('fails closed (deny) by default when no evaluator or orchestrator is configured', async () => {
+    const nowMs = 1_765_060_050_000;
+    const ep = new AcsGuardianEndpoint({ masterKey, now: () => nowMs });
+    await ep.handleRpc({
+      jsonrpc: '2.0',
+      id: 'h-fc',
+      method: 'handshake/hello',
+      params: { acs_version: ACS_VERSION, session_id: 'sess-fc', agent_id: 'agent-fc' },
+    });
+    const sk = deriveAcsSessionKey(masterKey, 'sess-fc');
+    const denied = await ep.handleRpc({
+      jsonrpc: '2.0',
+      id: 'rm-1',
+      method: 'steps/toolCallRequest',
+      params: {
+        acs_version: ACS_VERSION,
+        request_id: 'req-rm-rf',
+        timestamp: nowMs,
+        metadata: { session_id: 'sess-fc', agent_id: 'agent-fc' },
+        payload: { toolName: 'shell', command: 'rm -rf /' },
+      },
+    });
+    expect(verifyAcsEnvelope(sk, denied)).toBe(true);
+    expect(denied['result']).toMatchObject({
+      disposition: 'deny',
+      reason_code: 'no_evaluator_configured',
+    });
+  });
+
   it('rejects duplicate request_id, duplicate nonce, and out-of-window timestamps (#386)', async () => {
     const nowMs = 1_765_060_100_000;
     const ep = new AcsGuardianEndpoint({
       masterKey,
       skewWindowMs: 5_000,
       now: () => nowMs,
+      evaluator: () => ({ disposition: 'allow', reason: 'test-allow', reason_code: 'allow' }),
     });
     await ep.handleRpc({
       jsonrpc: '2.0',

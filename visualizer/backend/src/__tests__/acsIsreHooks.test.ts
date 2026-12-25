@@ -15,7 +15,12 @@ describe('ACS ContextEntry K-line chain & ISRE hook mappings (CI#930, CI#931)', 
 
   it('publishes genesis chain_hash in ServerHello and maps all CI#931 hooks + K-line refs', async () => {
     const now = 1_700_000_000_000;
-    const ep = new AcsGuardianEndpoint({ masterKey, now: () => now, guardianId: 'acs-guardian-test' });
+    const ep = new AcsGuardianEndpoint({
+      masterKey,
+      now: () => now,
+      guardianId: 'acs-guardian-test',
+      evaluator: () => ({ disposition: 'allow', reason: 'test-allow', reason_code: 'allow' }),
+    });
     const sessKey = deriveAcsSessionKey(masterKey, 'sess-isre-1');
 
     const hello = await ep.handleRpc({

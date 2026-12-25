@@ -1190,7 +1190,13 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 mountLocalAiPanel(app, () => registryServices);
 
 // ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#382–#388) ───────
-mountAcsGuardian(app, { instances: () => engineInstances });
+// The mounted Guardian endpoint IS the 5-of-5 vote orchestrator: every hook
+// evaluates through evaluatorFromOrchestrator over the voting set, failing
+// closed (deny) when quorum is unavailable, unverified, or split.
+mountAcsGuardian(app, {
+  instances: () => engineInstances,
+  useOrchestratorEvaluator: true,
+});
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
