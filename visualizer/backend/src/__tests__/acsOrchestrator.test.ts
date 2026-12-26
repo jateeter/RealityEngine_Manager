@@ -11,7 +11,7 @@ import {
   ACS_VERSION,
   AcsGuardianEndpoint,
 } from '../acs/endpoint.js';
-import { mountAcsGuardian } from '../acs/http.js';
+import { acsVoteOrchestratorEnabled, mountAcsGuardian } from '../acs/http.js';
 import {
   AcsVoteOrchestrator,
   resolveQuorumVote,
@@ -296,8 +296,8 @@ describe('OWASP ACS Voting-Set (5-of-5) Quorum Orchestrator, Warm Pool & Verdict
 
     const app = express();
     app.use(express.json());
-    // Default mount (without useOrchestratorEvaluator flag) MUST wire evaluatorFromOrchestrator.
-    mountAcsGuardian(app, { endpoint: ep, orchestrator: orch });
+    // The orchestrator decides only when asked to (RealityEngine_CI#1175).
+    mountAcsGuardian(app, { endpoint: ep, orchestrator: orch, useOrchestratorEvaluator: true });
 
     const fixture = await profileTlsFixture(app);
     try {
@@ -347,6 +347,76 @@ describe('OWASP ACS Voting-Set (5-of-5) Quorum Orchestrator, Warm Pool & Verdict
       expect(latJson.count).toBe(1);
     } finally {
       await fixture.close();
+    }
+  });
+  it('is opt-in: a default mount never asks the voters (RealityEngine_CI#1175)', async () => {
+    const voters: QuorumEngineInstance[] = [
+      { id: 'cpp-1', runtime: 'cpp', re_url: 'https://127.0.0.1:5001', status: 'running' },
+      { id: 'lsp-1', runtime: 'lsp', re_url: 'https://127.0.0.1:5002', status: 'running' },
+      { id: 'scala-1', runtime: 'scala', re_url: 'https://127.0.0.1:5003', status: 'running' },
+      { id: 'rust-1', runtime: 'rust', re_url: 'https://127.0.0.1:5006', status: 'running' },
+      { id: 'go-1', runtime: 'go', re_url: 'https://127.0.0.1:5007', status: 'running' },
+    ];
+    const nowMs = 1_765_070_600_000;
+    const masterKey = Buffer.from(sha256Hex('http-orch-optin'), 'hex');
+    const ep = new AcsGuardianEndpoint({ masterKey, now: () => nowMs });
+    const calls: string[] = [];
+    const orch = new AcsVoteOrchestrator({
+      instances: () => voters,
+      now: () => nowMs,
+      transport: {
+        async instantiateCold(inst) { calls.push(`reset:${inst.id}`); },
+        async restoreWarmSnapshot(inst) { calls.push(`restore:${inst.id}`); },
+        async evaluateInstance(inst) { calls.push(`perceive:${inst.id}`); throw new Error('must not be asked'); },
+        async releaseInstance() {},
+      },
+    });
+
+    const app = express();
+    app.use(express.json());
+    mountAcsGuardian(app, { endpoint: ep, orchestrator: orch });
+
+    const fixture = await profileTlsFixture(app);
+    try {
+      const base = fixture.base;
+      await fixture.fetch(`${base}/api/acs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 'h1', method: 'handshake/hello',
+          params: { acs_version: ACS_VERSION, session_id: 'sess-optin', agent_id: 'agent-optin' },
+        }),
+      });
+      const voteResp = await fixture.fetch(`${base}/api/acs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 'v1', method: 'steps/toolCallRequest',
+          params: {
+            acs_version: ACS_VERSION, request_id: 'req-optin', timestamp: nowMs,
+            metadata: { session_id: 'sess-optin', agent_id: 'agent-optin' },
+          },
+        }),
+      });
+      const voteJson = (await voteResp.json()) as Record<string, unknown>;
+      expect(verifyAcsEnvelope(deriveAcsSessionKey(masterKey, 'sess-optin'), voteJson)).toBe(true);
+      // The endpoint's own evaluator decided, and no voter was reset or stepped.
+      expect(calls).toEqual([]);
+      expect((voteJson['result'] as Record<string, unknown>)['reason_code']).not.toBe('instance_unverified');
+      // The orchestrator's routes are still mounted.
+      const status = await fixture.fetch(`${base}/api/acs/latency`);
+      expect(status.status).toBe(200);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it('reads RE_ACS_VOTE_ORCHESTRATOR: on, true or 1; off otherwise (RealityEngine_CI#1175)', () => {
+    expect(acsVoteOrchestratorEnabled({})).toBe(false);
+    expect(acsVoteOrchestratorEnabled({ RE_ACS_VOTE_ORCHESTRATOR: '' })).toBe(false);
+    expect(acsVoteOrchestratorEnabled({ RE_ACS_VOTE_ORCHESTRATOR: 'off' })).toBe(false);
+    for (const v of ['on', 'ON', 'true', '1', ' on ']) {
+      expect(acsVoteOrchestratorEnabled({ RE_ACS_VOTE_ORCHESTRATOR: v })).toBe(true);
     }
   });
 });

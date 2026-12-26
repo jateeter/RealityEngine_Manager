@@ -16,6 +16,14 @@ export interface MountAcsOptions {
 }
 
 /**
+ * Whether the deployment asks for the vote orchestrator as the Guardian's
+ * evaluator: RE_ACS_VOTE_ORCHESTRATOR=on (or true, 1). Off by default.
+ */
+export function acsVoteOrchestratorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return ['on', 'true', '1'].includes((env['RE_ACS_VOTE_ORCHESTRATOR'] ?? '').trim().toLowerCase());
+}
+
+/**
  * Mounts the OWASP ACS v0.1.5 Guardian JSON-RPC 2.0 HTTP, ask resolution,
  * parity incident, and latency routes onto Express (#382–#388).
  */
@@ -30,9 +38,11 @@ export function mountAcsGuardian(
 
   if (orchestrator) {
     endpoint.setOrchestratorStatusProvider(() => orchestrator.statusJson());
-    // Endpoint === vote orchestrator by default (fail-closed); only an explicit
-    // `useOrchestratorEvaluator: false` opts out in isolated unit tests.
-    if (options.useOrchestratorEvaluator !== false) {
+    // The vote orchestrator decides hooks only when asked to (owner, 2026-12-26;
+    // RealityEngine_CI#1175): until the voters sign their own verdicts it cannot
+    // verify one, and its default transport resets every live voter and commits
+    // a step on each, per hook. Without it the endpoint's own evaluator decides.
+    if (options.useOrchestratorEvaluator === true) {
       endpoint.setEvaluator(evaluatorFromOrchestrator(orchestrator));
     }
   }
