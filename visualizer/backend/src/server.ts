@@ -19,7 +19,7 @@ import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { mountLocalAiPanel } from './localai/http.js';
-import { acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
+import { acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
@@ -1194,10 +1194,14 @@ mountLocalAiPanel(app, () => registryServices);
 // 2026-12-26, RealityEngine_CI#1175). When on, every hook evaluates through
 // evaluatorFromOrchestrator over the voting set, failing closed (deny) when
 // quorum is unavailable, unverified, or split. Its status, incidents and
-// latency routes are mounted either way.
+// latency routes are mounted either way. Otherwise the per-call policy at
+// RE_ACS_POLICY_PATH decides (RealityEngine_CI#1175: config/acs-mcp-policy.json,
+// generated from the MCP manifest); a policy that does not load refuses startup,
+// and with none every hook is denied.
 mountAcsGuardian(app, {
   instances: () => engineInstances,
   useOrchestratorEvaluator: acsVoteOrchestratorEnabled(),
+  policy: acsPolicyFromEnv(),
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from 'express';
-import { ACS_ERROR_CODES, AcsGuardianEndpoint } from './endpoint.js';
+import { ACS_ERROR_CODES, ACS_SUPPORTED_HOOKS, AcsGuardianEndpoint, type AcsGuardianOptions } from './endpoint.js';
+import { guardianPolicyFromEnv, policyEvaluator, type GuardianPolicy } from './policy.js';
 import {
   AcsVoteOrchestrator,
   evaluatorFromOrchestrator,
@@ -13,6 +14,28 @@ export interface MountAcsOptions {
   orchestrator?: AcsVoteOrchestrator;
   instances?: () => QuorumEngineInstance[];
   useOrchestratorEvaluator?: boolean;
+  /** The per-call policy that decides hooks when the orchestrator does not (#1175). */
+  policy?: GuardianPolicy | { error: string } | null;
+}
+
+/** The Guardian for a deployment: its per-call policy if one is given, else fail-closed deny. */
+export function guardianEndpointFor(
+  policy: MountAcsOptions['policy'],
+  base: AcsGuardianOptions = {},
+): AcsGuardianEndpoint {
+  if (policy && 'error' in policy) {
+    return new AcsGuardianEndpoint({ ...base, ready: false, startupError: policy.error });
+  }
+  if (policy) {
+    return new AcsGuardianEndpoint({ ...base, policyDigest: policy.digest, evaluator: policyEvaluator(policy) });
+  }
+  return new AcsGuardianEndpoint(base);
+}
+
+/** RE_ACS_POLICY_PATH, read against the hooks this Guardian decides. */
+export function acsPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): MountAcsOptions['policy'] {
+  const r = guardianPolicyFromEnv(ACS_SUPPORTED_HOOKS, env);
+  return r && 'policy' in r ? r.policy : r;
 }
 
 /**
@@ -31,7 +54,7 @@ export function mountAcsGuardian(
   app: Express,
   options: MountAcsOptions = {},
 ): { endpoint: AcsGuardianEndpoint; orchestrator: AcsVoteOrchestrator | null } {
-  const endpoint = options.endpoint ?? new AcsGuardianEndpoint();
+  const endpoint = options.endpoint ?? guardianEndpointFor(options.policy);
   const orchestrator =
     options.orchestrator ??
     (options.instances ? new AcsVoteOrchestrator({ instances: options.instances }) : null);
