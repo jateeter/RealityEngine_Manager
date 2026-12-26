@@ -1,17 +1,16 @@
 import axios, { type AxiosInstance } from 'axios';
-import {
-  generateMasterKey,
-  sha256Jcs,
-  signInstanceVerdict,
-  verifyInstanceVerdict,
-  type InstanceVotePayload,
-} from './crypto.js';
+import { readFileSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { sha256Jcs, verifyInstanceVerdict, type InstanceVotePayload } from './crypto.js';
 import type { HookEvalContext, TimeoutConfig } from './endpoint.js';
 import type { AcsDecisionProposal } from './dispositions.js';
+import { policyContext } from './policy.js';
 import { QUORUM_NAME, VOTERS } from '../votingSet.js';
 
 export interface QuorumEngineInstance {
   id: string;
+  /** The instance's own UUID (the instance registry's instance_uuid): the key a verdict is checked against. */
+  instance_uuid?: string;
   runtime: string;
   re_url: string;
   status?: string;
@@ -195,13 +194,53 @@ export function resolveQuorumVote(
   };
 }
 
+/**
+ * What a voter is asked to decide (SURFACE_SPEC 1.7.0, RealityEngine_CI#1175):
+ * the hook and the context its per-call policy reads. Its JCS digest is the
+ * vote's contextDigest, which each voter computes from the same object.
+ */
+export function voteContext(hookCtx: HookEvalContext): Record<string, unknown> {
+  return { hook: hookCtx.hook, ...policyContext(hookCtx) };
+}
+
+/**
+ * The instance signing keys, `RE_ACS_INSTANCE_KEYS_FILE`: a JSON object of
+ * instance UUID to 64-hex key, written by CI beside each instance's own key
+ * file. Re-read when the file changes; an unreadable file is no keys, so every
+ * vote is unverified and denied.
+ */
+export function instanceKeysFromFile(path: string | undefined): () => Map<string, Buffer> {
+  let mtime = -1;
+  let keys = new Map<string, Buffer>();
+  return () => {
+    if (!path) return keys;
+    try {
+      const m = statSync(path).mtimeMs;
+      if (m !== mtime) {
+        const doc = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+        const next = new Map<string, Buffer>();
+        for (const [uuid, hex] of Object.entries(doc)) {
+          if (typeof hex === 'string' && /^[0-9a-fA-F]{64}$/.test(hex)) next.set(uuid, Buffer.from(hex, 'hex'));
+        }
+        keys = next;
+        mtime = m;
+      }
+    } catch {
+      keys = new Map();
+      mtime = -1;
+    }
+    return keys;
+  };
+}
+
 export interface OrchestratorTransport {
-  instantiateCold(
+  /** Optional: the HTTP transport needs none, a vote commits nothing (#1175). */
+  instantiateCold?(
     instance: QuorumEngineInstance,
     corpusSlice: Record<string, unknown>,
     context: Record<string, unknown>,
   ): Promise<void>;
-  restoreWarmSnapshot(
+  restoreWarmSnapshot?(
     instance: QuorumEngineInstance,
     snapshotId: string,
   ): Promise<void>;
@@ -212,7 +251,7 @@ export interface OrchestratorTransport {
     contextDigest: string,
     hookCtx: HookEvalContext,
   ): Promise<SignedInstanceVote>;
-  releaseInstance(instance: QuorumEngineInstance, voteId: string): Promise<void>;
+  releaseInstance?(instance: QuorumEngineInstance, voteId: string): Promise<void>;
 }
 
 export interface LatencySnapshot {
@@ -316,60 +355,31 @@ export class AcsWarmPool {
   }
 }
 
-function createDefaultHttpTransport(
-  client: AxiosInstance,
-  instanceKeys: ReadonlyMap<string, Buffer>,
-): OrchestratorTransport {
+/**
+ * Asks each voter through POST /api/engine/process with `acsVote`
+ * (SURFACE_SPEC 1.7.0, RealityEngine_CI#1175): the route commits nothing, and
+ * the voter signs its verdict with its own key. A voter that answers anything
+ * but a signed verdict has not voted; nothing is signed on its behalf.
+ */
+function createDefaultHttpTransport(client: AxiosInstance): OrchestratorTransport {
   return {
-    async instantiateCold(inst, corpusSlice, context) {
-      const base = inst.re_url.replace(/\/+$/, '');
-      await client.post(`${base}/api/engine/reset`, { corpusSlice, context }, { timeout: 5_000 });
-    },
-    async restoreWarmSnapshot(inst, snapshotId) {
-      const base = inst.re_url.replace(/\/+$/, '');
-      await client.post(`${base}/api/engine/restore`, { snapshotId }, { timeout: 5_000 });
-    },
-    async evaluateInstance(inst, voteId, corpusDigest, contextDigest, hookCtx) {
+    async evaluateInstance(inst, voteId, _corpusDigest, _contextDigest, hookCtx) {
       const base = inst.re_url.replace(/\/+$/, '');
       const resp = await client.post(
-        `${base}/api/perceive`,
-        {
-          voteId,
-          corpusDigest,
-          contextDigest,
-          hook: hookCtx.hook,
-          params: hookCtx.params,
-        },
+        `${base}/api/engine/process`,
+        { acsVote: { voteId, ...voteContext(hookCtx) } },
         { timeout: hookCtx.timeoutConfig.decision_timeout_ms },
       );
-      const data = (resp.data ?? {}) as Record<string, unknown>;
-      if (typeof data['signature'] === 'string' && typeof data['verdict'] === 'string') {
-        return data as unknown as SignedInstanceVote;
+      const result = ((resp.data ?? {}) as Record<string, unknown>)['result'] as Record<string, unknown> | undefined;
+      const v = (result?.['acsVerdict'] ?? null) as Record<string, unknown> | null;
+      if (!v || typeof v['signature'] !== 'string' || typeof v['verdict'] !== 'string') {
+        throw new Error(`instance ${inst.id} answered no signed verdict`);
       }
-      const key = instanceKeys.get(inst.id) ?? generateMasterKey();
-      const verdict = data['blocked'] === true ? 'deny' : 'allow';
-      const chainHash = typeof data['chainHash'] === 'string' ? data['chainHash'] : '0'.repeat(64);
-      const sig = signInstanceVerdict(key, {
-        voteId,
-        instanceUuid: inst.id,
-        corpusDigest,
-        contextDigest,
-        verdict,
-        chainHash,
-      });
-      return {
-        voteId,
-        instanceUuid: inst.id,
-        runtime: inst.runtime,
-        corpusDigest,
-        contextDigest,
-        verdict,
-        chainHash,
-        signature: sig,
-      };
-    },
-    async releaseInstance() {
-      // HTTP instances remain registered; clones recycle via /api/engine/recycle when used.
+      // The instance registry names the UUID this voter must sign as.
+      if (inst.instance_uuid && v['instanceUuid'] !== inst.instance_uuid) {
+        throw new Error(`instance ${inst.id} signed as ${String(v['instanceUuid'])}, not ${inst.instance_uuid}`);
+      }
+      return { ...(v as unknown as SignedInstanceVote), runtime: inst.runtime };
     },
   };
 }
@@ -377,6 +387,14 @@ function createDefaultHttpTransport(
 export interface AcsVoteOrchestratorOptions {
   instances: () => QuorumEngineInstance[];
   instanceKeys?: Map<string, Buffer>;
+  /** Re-read before each vote (RE_ACS_INSTANCE_KEYS_FILE); merged over instanceKeys. */
+  instanceKeysSource?: () => Map<string, Buffer>;
+  /**
+   * The per-call policy's digest: every voter's corpusDigest must equal it
+   * (SURFACE_SPEC 1.7.0). Without one the digest is the legacy
+   * sha256(JCS({hook, corpusSlice})), which no engine signs.
+   */
+  policyDigest?: string;
   transport?: OrchestratorTransport;
   httpClient?: AxiosInstance;
   now?: () => number;
@@ -391,6 +409,8 @@ export interface AcsVoteOrchestratorOptions {
 export class AcsVoteOrchestrator {
   private readonly getInstances: () => QuorumEngineInstance[];
   readonly instanceKeys: Map<string, Buffer>;
+  private readonly instanceKeysSource?: () => Map<string, Buffer>;
+  private readonly policyDigest?: string;
   private readonly transport: OrchestratorTransport;
   readonly warmPool: AcsWarmPool;
   private readonly incidents: ParityIncident[] = [];
@@ -403,10 +423,10 @@ export class AcsVoteOrchestrator {
   constructor(options: AcsVoteOrchestratorOptions) {
     this.getInstances = options.instances;
     this.instanceKeys = options.instanceKeys ?? new Map<string, Buffer>();
+    this.instanceKeysSource = options.instanceKeysSource;
+    this.policyDigest = options.policyDigest;
     this.warmPool = new AcsWarmPool(options.snapshotId);
-    this.transport =
-      options.transport ??
-      createDefaultHttpTransport(options.httpClient ?? axios, this.instanceKeys);
+    this.transport = options.transport ?? createDefaultHttpTransport(options.httpClient ?? axios);
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -453,7 +473,7 @@ export class AcsVoteOrchestrator {
     if (voters.length === VOTERS.length) {
       await this.warmPool.prewarm(
         voters,
-        (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId),
+        (inst, snapId) => this.restore(inst, snapId),
         slotsPerInstance,
       );
       this.warmPool.activateWarmPool();
@@ -461,18 +481,25 @@ export class AcsVoteOrchestrator {
     return voters;
   }
 
+  private async restore(inst: QuorumEngineInstance, snapId: string): Promise<void> {
+    await this.transport.restoreWarmSnapshot?.(inst, snapId);
+  }
+
+  /** The keys a vote is verified with: the registered ones, then the key file's. */
+  private keysForVote(): Map<string, Buffer> {
+    if (!this.instanceKeysSource) return this.instanceKeys;
+    return new Map([...this.instanceKeys, ...this.instanceKeysSource()]);
+  }
+
   async vote(
     hookCtx: HookEvalContext,
     corpusSlice: Record<string, unknown> = {},
   ): Promise<AcsDecisionProposal & { resolution: QuorumResolution; voteId: string }> {
-    const voteId = `vote-${++this.voteSeq}`;
+    // Unique across restarts: a voter's signature binds the voteId.
+    const voteId = `vote-${randomUUID()}-${++this.voteSeq}`;
     this.totalVotes += 1;
-    const corpusDigest = sha256Jcs({ hook: hookCtx.hook, corpusSlice });
-    const contextDigest = sha256Jcs({
-      sessionId: hookCtx.sessionId,
-      requestId: hookCtx.requestId,
-      params: hookCtx.params,
-    });
+    const corpusDigest = this.policyDigest ?? sha256Jcs({ hook: hookCtx.hook, corpusSlice });
+    const contextDigest = sha256Jcs(voteContext(hookCtx));
     const t0 = this.now();
     const voters = this.selectVoters();
 
@@ -513,7 +540,7 @@ export class AcsVoteOrchestrator {
     try {
       const settled = await Promise.allSettled(
         voters.map(async (inst) => {
-          if (!usedWarmPool) {
+          if (!usedWarmPool && this.transport.instantiateCold) {
             await this.transport.instantiateCold(inst, corpusSlice, contextPayload);
           }
           return this.transport.evaluateInstance(
@@ -531,12 +558,12 @@ export class AcsVoteOrchestrator {
         }
       }
     } finally {
-      await Promise.allSettled(voters.map((inst) => this.transport.releaseInstance(inst, voteId)));
+      await Promise.allSettled(voters.map((inst) => this.transport.releaseInstance?.(inst, voteId)));
       if (usedWarmPool) {
         // Replenish consumed warm slot for subsequent votes
         void this.warmPool.prewarm(
           voters,
-          (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId),
+          (inst, snapId) => this.restore(inst, snapId),
           1,
         ).catch(() => undefined);
       }
@@ -547,7 +574,7 @@ export class AcsVoteOrchestrator {
       corpusDigest,
       contextDigest,
       collected,
-      this.instanceKeys,
+      this.keysForVote(),
       this.now(),
       ++this.incidentSeq,
     );
@@ -565,7 +592,7 @@ export class AcsVoteOrchestrator {
     if (!prevWarm && this.warmPool.isWarmPoolActive()) {
       // Cold instantiation blew the decision_timeout_ms budget: prepare warm snapshot pool now (#383).
       await this.warmPool
-        .prewarm(voters, (inst, snapId) => this.transport.restoreWarmSnapshot(inst, snapId), 1)
+        .prewarm(voters, (inst, snapId) => this.restore(inst, snapId), 1)
         .catch(() => undefined);
     }
 

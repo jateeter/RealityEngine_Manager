@@ -4,6 +4,7 @@ import { guardianPolicyFromEnv, policyEvaluator, type GuardianPolicy } from './p
 import {
   AcsVoteOrchestrator,
   evaluatorFromOrchestrator,
+  instanceKeysFromFile,
   type QuorumEngineInstance,
 } from './orchestrator.js';
 
@@ -14,8 +15,13 @@ export interface MountAcsOptions {
   orchestrator?: AcsVoteOrchestrator;
   instances?: () => QuorumEngineInstance[];
   useOrchestratorEvaluator?: boolean;
-  /** The per-call policy that decides hooks when the orchestrator does not (#1175). */
+  /**
+   * The per-call policy (#1175): it decides hooks when the orchestrator does
+   * not, and its digest is the corpusDigest every voter must sign when it does.
+   */
   policy?: GuardianPolicy | { error: string } | null;
+  /** RE_ACS_INSTANCE_KEYS_FILE: instance UUID → 64-hex key, the voters' own keys. */
+  instanceKeysFile?: string;
 }
 
 /** The Guardian for a deployment: its per-call policy if one is given, else fail-closed deny. */
@@ -54,17 +60,32 @@ export function mountAcsGuardian(
   app: Express,
   options: MountAcsOptions = {},
 ): { endpoint: AcsGuardianEndpoint; orchestrator: AcsVoteOrchestrator | null } {
-  const endpoint = options.endpoint ?? guardianEndpointFor(options.policy);
+  const policy = options.policy && !('error' in options.policy) ? options.policy : null;
+  // The orchestrator decides only with a policy to check the voters against.
+  const orchestratorWithoutPolicy = options.useOrchestratorEvaluator === true && !policy && !options.orchestrator;
+  const endpoint =
+    options.endpoint ??
+    (orchestratorWithoutPolicy && !(options.policy && 'error' in options.policy)
+      ? guardianEndpointFor({
+          error: 'RE_ACS_VOTE_ORCHESTRATOR is on but no per-call policy (RE_ACS_POLICY_PATH) is loaded: the voters\' corpusDigest cannot be checked',
+        })
+      : guardianEndpointFor(options.policy));
   const orchestrator =
     options.orchestrator ??
-    (options.instances ? new AcsVoteOrchestrator({ instances: options.instances }) : null);
+    (options.instances
+      ? new AcsVoteOrchestrator({
+          instances: options.instances,
+          policyDigest: policy?.digest,
+          instanceKeysSource: instanceKeysFromFile(options.instanceKeysFile),
+        })
+      : null);
 
   if (orchestrator) {
     endpoint.setOrchestratorStatusProvider(() => orchestrator.statusJson());
     // The vote orchestrator decides hooks only when asked to (owner, 2026-12-26;
-    // RealityEngine_CI#1175): until the voters sign their own verdicts it cannot
-    // verify one, and its default transport resets every live voter and commits
-    // a step on each, per hook. Without it the endpoint's own evaluator decides.
+    // RealityEngine_CI#1175). Each voter answers POST /api/engine/process with
+    // acsVote, which commits nothing, and signs with its own key; the verdict
+    // stands only 5-of-5 verified. Without it the endpoint's own evaluator decides.
     if (options.useOrchestratorEvaluator === true) {
       endpoint.setEvaluator(evaluatorFromOrchestrator(orchestrator));
     }
