@@ -1202,6 +1202,7 @@ mountAcsGuardian(app, {
   instances: () => engineInstances,
   useOrchestratorEvaluator: acsVoteOrchestratorEnabled(),
   policy: acsPolicyFromEnv(),
+  instanceKeysFile: process.env['RE_ACS_INSTANCE_KEYS_FILE']?.trim() || undefined,
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────
