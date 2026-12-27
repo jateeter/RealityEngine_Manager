@@ -10,7 +10,7 @@ import {
   bindingScope as computeScope, scopedKey as toScopedKey, unscope,
 } from './engineBinding.js';
 import { readFileSync, existsSync } from 'fs';
-import { servingSettings, serverOptions, installAxios, agentFor, startupLine } from './laneTls.js';
+import { servingSettings, serverOptions, installAxios, agentFor, startupLine, refuseUntrustedPresented } from './laneTls.js';
 import { fileURLToPath } from 'url';
 import { auditMiddleware, loadAuditConfig, logAuditEvent } from './auditLogger.js';
 import { scanCorpus, resolveSelection, loadMachines, internableEngineIds } from './corpus.js';
@@ -233,16 +233,19 @@ app.use((req: Request, res: Response, next: NextFunction): void => {
 });
 
 // Lane TLS (RealityEngine_CI#668, #327). The browser calls this backend
-// directly, so its port is user-facing: server TLS 1.3 with the profile, no
-// client certificate. Its calls to the engines are mTLS (installAxios below,
-// agentFor on the step stream). RE_TLS_CERT takes precedence over TLS_CERT_PATH.
+// directly, so its port is user-facing: server TLS 1.3 with the profile, and no
+// route requires a client certificate. One is requested and, when presented,
+// must verify against the lane CA: an ACS ask's approver is the certificate's
+// (#473). Its calls to the engines are mTLS (installAxios below, agentFor on the
+// step stream). RE_TLS_CERT takes precedence over TLS_CERT_PATH.
 const lane = servingSettings();
 installAxios(axios);
 const server = lane
-  ? https.createServer(serverOptions(lane, 'none'), app)
+  ? https.createServer(serverOptions(lane, 'optional'), app)
   : tlsEnabled
     ? https.createServer({ cert: readFileSync(certPath!), key: readFileSync(keyPath!) }, app)
     : http.createServer(app);
+if (lane) refuseUntrustedPresented(server as https.Server);
 
 const wss = new WebSocketServer({ server, path: '/ws' });
 
@@ -1210,7 +1213,7 @@ mountAcsGuardian(app, {
 server.listen(PORT, () => {
   const protocol   = lane || tlsEnabled ? 'https' : 'http';
   const wsProtocol = lane || tlsEnabled ? 'wss'   : 'ws';
-  if (lane) console.log(startupLine(PORT, 'none'));
+  if (lane) console.log(startupLine(PORT, 'optional'));
   console.log(`Reality Engine Visualizer Backend  port=${PORT} (${protocol.toUpperCase()})`);
   console.log(`WebSocket: ${wsProtocol}://localhost:${PORT}/ws`);
   console.log(`RE runtime: ${activeReUrl()} (active)`);

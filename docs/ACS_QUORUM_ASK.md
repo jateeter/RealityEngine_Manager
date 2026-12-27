@@ -22,3 +22,28 @@ allow/deny handling. Six of those eight cases fail on the preceding code.
 The existing fake-engine fixture now returns the rule ID already used in
 its chain hash, matching real engines. These tests use isolated engine
 responses; the dual-lane release certification remains separate.
+
+## Who approves (RealityEngine_Manager#473)
+
+The approver is authenticated, never named by the request. `POST
+/api/acs/asks/:id` takes the approver from the TLS client certificate: one
+the lane CA verifies, carrying exactly one `URI:urn:re:approver:<name>` SAN.
+RealityEngine_CI's lane PKI writes that SAN only for `re_pki.py issue NAME
+--kind client --approver`, so a harness, service or engine certificate cannot
+approve.
+
+| Request | Answer |
+|---|---|
+| No certificate, or plaintext | 401 |
+| A lane certificate without an approver SAN, or naming more than one approver | 403 |
+| A body `approver` that differs from the certificate's | 403 |
+| The preparer's own approver certificate (GOV07) | 403 |
+| A certificate from another CA | refused at the connection |
+
+The Manager backend's port stays user-facing: under lane TLS it asks for a
+client certificate but requires none (`optional`), and refuses one the lane CA
+doesn't verify.
+
+This is the v0.0.3 stand-in (owner, 2026-12-26). In v0.0.4 the review moves
+to the lifecycle, where a WebID reviewer signed in with Solid-OIDC decides
+(localAssetStorageStack#77, RealityEngine_CI#1187).
