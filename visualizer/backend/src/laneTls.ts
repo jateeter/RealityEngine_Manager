@@ -87,9 +87,15 @@ function laneTrust(s: { ca: string; crl?: string }): tls.SecureContextOptions {
  *  - 'required': the handshake refuses a client without a lane certificate;
  *  - 'devices': one is requested and verified when presented, and
  *    [[requireClientCertificate]] answers 403 for every route but PE_DEVICE_ROUTES;
- *  - 'none': server TLS only (a user-facing port: the Manager backend).
+ *  - 'optional': one is requested and verified when presented, and no route
+ *    requires it: a user-facing port where a route reads who the caller is
+ *    (the Manager backend: an ACS ask's approver, RealityEngine_Manager#473).
+ *    Pair it with [[refuseUntrustedPresented]];
+ *  - 'none': server TLS only.
  */
-export function serverOptions(s: LaneTlsSettings, clientCertificate: 'required' | 'devices' | 'none'): https.ServerOptions {
+export type ClientCertificateMode = 'required' | 'devices' | 'optional' | 'none';
+
+export function serverOptions(s: LaneTlsSettings, clientCertificate: ClientCertificateMode): https.ServerOptions {
   return {
     ...profile(),
     cert: read(s.cert, 'RE_TLS_CERT'),
@@ -100,7 +106,7 @@ export function serverOptions(s: LaneTlsSettings, clientCertificate: 'required' 
   };
 }
 
-/** For 'devices': a presented certificate the lane CA does not verify is refused
+/** For 'devices' and 'optional': a presented certificate the lane CA does not verify is refused
  * outright, as the other engines refuse it at the handshake. */
 export function refuseUntrustedPresented(server: https.Server): void {
   server.on('secureConnection', (socket: tls.TLSSocket) => {
@@ -123,9 +129,10 @@ export function requireClientCertificate(deviceRoutes: readonly string[] = PE_DE
   };
 }
 
-export function startupLine(port: number | string, clientCertificate: 'required' | 'devices' | 'none'): string {
+export function startupLine(port: number | string, clientCertificate: ClientCertificateMode): string {
   const req = clientCertificate === 'required' ? 'client certificate required'
     : clientCertificate === 'devices' ? 'client certificate required except device routes'
+    : clientCertificate === 'optional' ? 'client certificate optional, verified when presented'
     : 'server TLS only';
   const g = profileGroups();
   return `listening on ${port} (TLS 1.3, ${req}, groups ${g}${g === GROUPS_FALLBACK ? ' - this OpenSSL has no X25519MLKEM768' : ''})`;

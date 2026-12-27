@@ -7,6 +7,7 @@ import {
   instanceKeysFromFile,
   type QuorumEngineInstance,
 } from './orchestrator.js';
+import { approverFromRequest, type ApproverIdentity } from './approver.js';
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -22,6 +23,11 @@ export interface MountAcsOptions {
   policy?: GuardianPolicy | { error: string } | null;
   /** RE_ACS_INSTANCE_KEYS_FILE: instance UUID → 64-hex key, the voters' own keys. */
   instanceKeysFile?: string;
+  /**
+   * Who approves an ask (#473): the verified client certificate's approver SAN by
+   * default. Never the request body. Tests substitute it.
+   */
+  approverIdentity?: (req: Request) => ApproverIdentity;
 }
 
 /** The Guardian for a deployment: its per-call policy if one is given, else fail-closed deny. */
@@ -117,7 +123,19 @@ export function mountAcsGuardian(
       res.status(400).json({ error: 'Invalid id' });
       return;
     }
-    const result = endpoint.resolveAsk(id, (req.body ?? {}) as Record<string, unknown>);
+    // GOV07 (#473): the approver is the authenticated certificate's, never the
+    // body's. A body naming someone else is refused, not overridden.
+    const identity = (options.approverIdentity ?? approverFromRequest)(req);
+    if (!identity.ok) {
+      res.status(identity.status).json({ error: identity.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body['approver'] !== undefined && body['approver'] !== identity.approver) {
+      res.status(403).json({ error: 'approver is taken from the client certificate' });
+      return;
+    }
+    const result = endpoint.resolveAsk(id, { ...body, approver: identity.approver });
     res.status(result.status).json(result.body);
   });
 
