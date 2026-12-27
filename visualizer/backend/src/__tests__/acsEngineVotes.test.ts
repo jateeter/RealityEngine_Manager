@@ -54,7 +54,7 @@ function fakeEngines(opts: { corpusDigest: string; tamper?: (runtime: string, v:
         verdict: 'allow' as const,
         chainHash: sha256Jcs({ voteId, hook: ctx['hook'], disposition: 'allow', ruleId: 'r' }),
       };
-      const v = { ...signed, signature: signInstanceVerdict(keyOf(signed.instanceUuid), signed), disposition: 'allow' };
+      const v = { ...signed, signature: signInstanceVerdict(keyOf(signed.instanceUuid), signed), disposition: 'allow', ruleId: 'r' };
       return { data: opts.tamper ? opts.tamper(runtime, v) : { result: { acsVerdict: v } } };
     },
   };
