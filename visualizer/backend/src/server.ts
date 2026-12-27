@@ -19,7 +19,7 @@ import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { mountLocalAiPanel } from './localai/http.js';
-import { mountAcsGuardian } from './acs/http.js';
+import { acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
@@ -1190,12 +1190,18 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 mountLocalAiPanel(app, () => registryServices);
 
 // ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#382–#388) ───────
-// The mounted Guardian endpoint IS the 5-of-5 vote orchestrator: every hook
-// evaluates through evaluatorFromOrchestrator over the voting set, failing
-// closed (deny) when quorum is unavailable, unverified, or split.
+// The 5-of-5 vote orchestrator is opt-in (RE_ACS_VOTE_ORCHESTRATOR=on; owner,
+// 2026-12-26, RealityEngine_CI#1175). When on, every hook evaluates through
+// evaluatorFromOrchestrator over the voting set, failing closed (deny) when
+// quorum is unavailable, unverified, or split. Its status, incidents and
+// latency routes are mounted either way. Otherwise the per-call policy at
+// RE_ACS_POLICY_PATH decides (RealityEngine_CI#1175: config/acs-mcp-policy.json,
+// generated from the MCP manifest); a policy that does not load refuses startup,
+// and with none every hook is denied.
 mountAcsGuardian(app, {
   instances: () => engineInstances,
-  useOrchestratorEvaluator: true,
+  useOrchestratorEvaluator: acsVoteOrchestratorEnabled(),
+  policy: acsPolicyFromEnv(),
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────

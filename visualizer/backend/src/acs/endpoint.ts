@@ -63,6 +63,12 @@ export const ACS_SUPPORTED_HOOKS = new Set<string>([
   'protocols/MCP/resources/read',
   'protocols/MCP/prompts/list',
   'protocols/MCP/prompts/get',
+  // The MCP admission proxy consults the Guardian on every method it admits;
+  // ACS 0.1.5's MCP list omits the base protocol's notifications/initialized
+  // and ping, and tools/list (RealityEngine_CI#1175).
+  'protocols/MCP/notifications/initialized',
+  'protocols/MCP/ping',
+  'protocols/MCP/tools/list',
   'protocols/MCP/tools/call',
   'protocols/MCP/notifications/resources/updated',
   'protocols/MCP/notifications/progress',
