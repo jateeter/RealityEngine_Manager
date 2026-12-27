@@ -10,7 +10,9 @@ import { generateKeyPairSync, sign as edSign, randomUUID } from 'crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import type { Server } from 'http';
+import * as https from 'https';
+import { execFileSync } from 'child_process';
+import axios from 'axios';
 import type { AddressInfo } from 'net';
 import express from 'express';
 import { AcsGuardianEndpoint, ACS_VERSION } from '../acs/endpoint.js';
@@ -42,7 +44,7 @@ function decide(askId: string, decision: 'approve' | 'deny', approver = REVIEWER
   a.status = decision === 'approve' ? 'approved' : 'denied';
   a.receipt = receipt;
 }
-let lc: Server;
+let lc: https.Server;
 let lcUrl = '';
 
 let endpoint: AcsGuardianEndpoint;
@@ -95,10 +97,17 @@ beforeAll(async () => {
     if (!a) { res.status(404).json({ error: 'ask not found' }); return; }
     res.json(a);
   });
-  lc = app.listen(0, '127.0.0.1');
+  // TLS, as the lifecycle serves it; the client trusts the test certificate.
+  const key = join(dir, 'lc.key');
+  const cert = join(dir, 'lc.crt');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384', '-nodes', '-sha384', '-days', '1',
+    '-subj', '/CN=lifecycle', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  lc = https.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, app);
+  lc.listen(0, '127.0.0.1');
   await new Promise((r) => lc.once('listening', r));
-  lcUrl = `http://127.0.0.1:${(lc.address() as AddressInfo).port}/`;
-  review = lifecycleAskReview(lcUrl, GUARDIAN_TOKEN);
+  lcUrl = `https://127.0.0.1:${(lc.address() as AddressInfo).port}/`;
+  const client = axios.create({ httpsAgent: new https.Agent({ ca: readFileSync(cert) }) });
+  review = lifecycleAskReview(lcUrl, GUARDIAN_TOKEN, client);
 });
 afterAll(() => {
   lc.close();
