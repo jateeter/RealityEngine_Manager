@@ -120,4 +120,13 @@ updates:
         patterns:
           - "node"
         group-by: dependency-name
+    ignore:
+      # nginx is one pin across the suite (RealityEngine_CI
+      # config/shared-service-versions.json, the transport BOM and every TLS
+      # front), on a maintained stable line (even minor). A minor bump here
+      # alone fails CI's shared-service-versions check, as 1.31 (mainline)
+      # did via #477. Patch/digest updates within the line still come through;
+      # the line moves suite-wide from RealityEngine_CI.
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     open-pull-requests-limit: 3
