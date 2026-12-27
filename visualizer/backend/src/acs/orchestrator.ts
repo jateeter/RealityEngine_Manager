@@ -27,6 +27,9 @@ export interface SignedInstanceVote {
   verdict: 'allow' | 'deny' | 'ask' | 'defer';
   chainHash: string;
   signature: string;
+  /** Policy decision bound by chainHash on SURFACE_SPEC 1.7.0 engine votes. */
+  disposition?: 'allow' | 'deny' | 'ask';
+  ruleId?: string;
   reason?: string;
 }
 
@@ -64,6 +67,7 @@ export function resolveQuorumVote(
   instanceKeys: ReadonlyMap<string, Buffer>,
   nowMs = Date.now(),
   incidentSeq = 1,
+  expectedHook?: string,
 ): QuorumResolution {
   const instanceIds = responses.map((r) => r.instanceUuid);
 
@@ -164,11 +168,35 @@ export function resolveQuorumVote(
         },
       };
     }
+    // The binary verdict deliberately represents ASK as DENY. Recover ASK
+    // only from the policy decision authenticated by the signed chain hash.
+    if (resp.disposition !== undefined || resp.ruleId !== undefined) {
+      const disposition = resp.disposition;
+      if (
+        !expectedHook ||
+        !['allow', 'deny', 'ask'].includes(disposition ?? '') ||
+        typeof resp.ruleId !== 'string' ||
+        resp.verdict !== (disposition === 'allow' ? 'allow' : 'deny') ||
+        resp.chainHash !== sha256Jcs({ voteId, hook: expectedHook, disposition, ruleId: resp.ruleId })
+      ) {
+        return {
+          verdict: 'deny', reason_code: 'instance_unverified',
+          reason: `Unverified policy disposition from instance ${resp.instanceUuid}`,
+          quorum: 'none',
+          incident: {
+            incidentId: `inc-${incidentSeq}`, voteId, kind: 'instance_unverified',
+            timestamp: nowMs, instances: instanceIds,
+            detail: `policy_disposition_mismatch:${resp.instanceUuid}`,
+          },
+        };
+      }
+    }
   }
 
-  const distinctVerdicts = new Set(responses.map((r) => r.verdict));
+  const decision = (r: SignedInstanceVote) => r.disposition ?? r.verdict;
+  const distinctVerdicts = new Set(responses.map(decision));
   if (distinctVerdicts.size !== 1) {
-    const summary = responses.map((r) => `${r.instanceUuid}=${r.verdict}`).join(',');
+    const summary = responses.map((r) => `${r.instanceUuid}=${decision(r)}`).join(',');
     return {
       verdict: 'deny',
       reason_code: 'engine_disagreement',
@@ -185,7 +213,7 @@ export function resolveQuorumVote(
     };
   }
 
-  const agreed = responses[0].verdict;
+  const agreed = decision(responses[0]);
   return {
     verdict: agreed,
     reason_code: agreed === 'allow' ? 'quorum_allow' : `quorum_${agreed}`,
@@ -577,6 +605,7 @@ export class AcsVoteOrchestrator {
       this.keysForVote(),
       this.now(),
       ++this.incidentSeq,
+      hookCtx.hook,
     );
     if (resolution.incident) {
       this.recordIncident(resolution.incident);
