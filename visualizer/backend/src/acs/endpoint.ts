@@ -13,8 +13,10 @@ import {
   AcsDispositionEngine,
   type AcsAskRecord,
   type AcsDecisionProposal,
+  type AcsNormalizedDecision,
   type AskResolutionResult,
 } from './dispositions.js';
+import { askRequestS256, type AskLedger, type AskReview } from './ask-review.js';
 import { AcsReplayGuard } from './replay.js';
 
 export const ACS_VERSION = '0.1.5';
@@ -161,7 +163,22 @@ export interface AcsGuardianOptions {
   requireIncomingSignature?: boolean;
   evaluator?: HookEvaluator;
   now?: () => number;
+  /** Where asks persist across restarts (RealityEngine_CI#1187). */
+  askLedger?: AskLedger | null;
+  /** The lifecycle review that decides asks (localAssetStorageStack#77); without it Manager's own route does (#473). */
+  askReview?: AskReview | null;
 }
+
+/** The envelope fields of a hook call; what remains, or `payload` when the caller sends one, is the request. */
+const ENVELOPE_FIELDS = new Set(['acs_version', 'request_id', 'timestamp', 'nonce', 'signature', 'metadata', 'ask_id']);
+export function hookRequestOf(params: Record<string, unknown>): unknown {
+  if ('payload' in params) return params['payload'];
+  return Object.fromEntries(Object.entries(params).filter(([k]) => !ENVELOPE_FIELDS.has(k)));
+}
+
+type AskAdmission =
+  | { ok: true; approver: string }
+  | { ok: false; reasonCode: string; reason: string };
 
 /**
  * OWASP ACS v0.1.5 Guardian JSON-RPC 2.0 Endpoint (#385, #386, #387, #388).
@@ -176,6 +193,8 @@ export class AcsGuardianEndpoint {
   private startupError: string | null;
   private readonly replayGuard: AcsReplayGuard;
   private readonly dispositions: AcsDispositionEngine;
+  private readonly askReview: AskReview | null;
+  private readonly admitting = new Set<string>();
   private readonly sessions = new Map<string, SessionState>();
   private readonly requireIncomingSignature: boolean;
   private evaluator: HookEvaluator;
@@ -196,10 +215,20 @@ export class AcsGuardianEndpoint {
       skewWindowMs: options.skewWindowMs ?? 30_000,
       now: this.now,
     });
-    this.dispositions = new AcsDispositionEngine({
+    this.askReview = options.askReview ?? null;
+    const dispositionOptions = {
       defaultSessionExposureBudgetMs: options.sessionExposureBudgetMs ?? 60_000,
       now: this.now,
-    });
+      lifecycleReview: this.askReview !== null,
+    };
+    try {
+      this.dispositions = new AcsDispositionEngine({ ...dispositionOptions, ledger: options.askLedger ?? null });
+    } catch (err) {
+      // A ledger that does not verify: refuse, rather than forget what was pending.
+      this.dispositions = new AcsDispositionEngine(dispositionOptions);
+      this.ready = false;
+      this.startupError = `ACS ask ledger refused: ${err instanceof Error ? err.message : String(err)}`;
+    }
     this.requireIncomingSignature = options.requireIncomingSignature ?? false;
     this.evaluator = options.evaluator ?? defaultFailClosedEvaluator;
   }
@@ -247,6 +276,71 @@ export class AcsGuardianEndpoint {
 
   listAsks(statusFilter?: string): { asks: AcsAskRecord[] } {
     return { asks: this.dispositions.listAsks(statusFilter) };
+  }
+
+  /** Registers with the lifecycle every pending ask it has not acknowledged (at start, and after each new ask). */
+  async registerPendingAsks(): Promise<{ registered: number; failed: string[] }> {
+    const review = this.askReview;
+    if (!review) return { registered: 0, failed: [] };
+    let registered = 0;
+    const failed: string[] = [];
+    for (const rec of this.dispositions.unregistered()) {
+      try {
+        await review.register({ askId: rec.askId, hook: rec.hook, preparer: rec.preparer,
+          requestS256: rec.requestS256 ?? '', reason: rec.reason });
+        this.dispositions.markRegistered(rec.askId);
+        registered += 1;
+      } catch (err) {
+        failed.push(`${rec.askId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return { registered, failed };
+  }
+
+  /**
+   * A retried call naming an ask is admitted only when that ask was approved
+   * for this very call (same requestS256, hook, session and caller) and not
+   * used before (RealityEngine_CI#1187). Under the lifecycle review the approval
+   * is its `ask-decided` receipt, verified with its /keys; otherwise Manager's
+   * own approval (#473).
+   */
+  private async admitAsk(askId: string, call: { sessionId: string; hook: string; agentId: string; requestS256: string }): Promise<AskAdmission> {
+    const refuse = (reasonCode: string, reason: string): AskAdmission => ({ ok: false, reasonCode, reason });
+    const rec = this.dispositions.getAsk(askId);
+    if (!rec) return refuse('ask_unknown', `Ask '${askId}' is unknown`);
+    if (rec.consumedAt !== undefined) return refuse('ask_already_used', `Ask '${askId}' already admitted its call`);
+    if (rec.hook !== call.hook || rec.sessionId !== call.sessionId || rec.preparer !== call.agentId) {
+      return refuse('ask_scope_mismatch', `Ask '${askId}' was raised for another hook, session or caller`);
+    }
+    if (!rec.requestS256 || rec.requestS256 !== call.requestS256) {
+      return refuse('ask_request_mismatch', `Ask '${askId}' was raised for a different request (requestS256)`);
+    }
+    if (this.admitting.has(askId)) return refuse('ask_already_used', `Ask '${askId}' is being admitted by another call`);
+    this.admitting.add(askId);
+    try {
+      if (rec.review === 'lifecycle') {
+        if (!this.askReview) return refuse('ask_review_unavailable', 'The lifecycle review is not configured');
+        let receipt;
+        try {
+          receipt = await this.askReview.decision(askId);
+        } catch (err) {
+          return refuse('ask_review_unavailable', `Lifecycle review unavailable (fail-closed): ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!receipt) return refuse('ask_pending', `Ask '${askId}' is still pending review`);
+        if (receipt.type !== 'ask-decided' || receipt.askId !== askId || receipt.requestS256 !== rec.requestS256) {
+          return refuse('ask_receipt_mismatch', `The lifecycle receipt for '${askId}' does not bind this ask and request`);
+        }
+        if (receipt.approver === rec.preparer) return refuse('ask_receipt_mismatch', 'The receipt names the preparer as approver');
+        this.dispositions.recordLifecycleDecision(askId, receipt.decision, receipt.approver, receipt.id);
+        if (receipt.decision !== 'approve') return refuse('ask_denied', `Ask '${askId}' was denied by ${receipt.approver}`);
+      } else if (rec.status !== 'approved') {
+        return refuse(rec.status === 'denied' ? 'ask_denied' : 'ask_pending', `Ask '${askId}' is ${rec.status}`);
+      }
+      if (!this.dispositions.consume(askId)) return refuse('ask_already_used', `Ask '${askId}' already admitted its call`);
+      return { ok: true, approver: this.dispositions.getAsk(askId)?.approver ?? '' };
+    } finally {
+      this.admitting.delete(askId);
+    }
   }
 
   resolveAsk(
@@ -594,7 +688,20 @@ export class AcsGuardianEndpoint {
       }
     }
 
-    const normalized = this.dispositions.apply(sessionId, requestId, hook, proposal, agentId);
+    // An ask binds to the call (RealityEngine_CI#1187). A retry naming an ask
+    // stands in for a new ask only when that ask was approved for this call.
+    const requestS256 = askRequestS256(hook, hookRequestOf(params), agentId);
+    const retryAskId = typeof params['ask_id'] === 'string' ? params['ask_id'] : '';
+    let normalized: AcsNormalizedDecision;
+    if (proposal.disposition === 'ask' && retryAskId) {
+      const admission = await this.admitAsk(retryAskId, { sessionId, hook, agentId, requestS256 });
+      normalized = admission.ok
+        ? { disposition: 'allow', reason: `approved by ${admission.approver} (ask ${retryAskId})`, reason_code: 'ask_approved', ask_id: retryAskId }
+        : { disposition: 'deny', reason: admission.reason, reason_code: admission.reasonCode, ask_id: retryAskId };
+    } else {
+      normalized = this.dispositions.apply(sessionId, requestId, hook, proposal, agentId, { requestS256 });
+      if (normalized.disposition === 'ask') await this.registerPendingAsks();
+    }
     const seqClock = ++this.clockCounter;
     const clock = { instance: this.guardianId, lamport: seqClock, step: seqClock };
     const auditEntry = session.auditChain.append(session.sessionKey, {

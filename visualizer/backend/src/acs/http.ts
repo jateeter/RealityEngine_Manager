@@ -8,6 +8,7 @@ import {
   type QuorumEngineInstance,
 } from './orchestrator.js';
 import { approverFromRequest, type ApproverIdentity } from './approver.js';
+import { AskLedger, askLedgerPath, askReviewFromEnv, type AskReview } from './ask-review.js';
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -28,6 +29,29 @@ export interface MountAcsOptions {
    * default. Never the request body. Tests substitute it.
    */
   approverIdentity?: (req: Request) => ApproverIdentity;
+  /** The Guardian's own options: where asks persist and who reviews them (RealityEngine_CI#1187). */
+  guardian?: AcsGuardianOptions;
+}
+
+/**
+ * Where asks persist and who reviews them, from the environment
+ * (RealityEngine_CI#1187): the ledger at RE_ACS_ASK_LEDGER (default under
+ * RE_INSTANCE_STATE_DIR), and the lifecycle review when LIFECYCLE_URL and
+ * LIFECYCLE_GUARDIAN_TOKEN_FILE are set. A ledger that does not verify refuses
+ * the Guardian's start rather than forgetting what was pending.
+ */
+export function acsAskOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): { options: AcsGuardianOptions } | { error: string } {
+  let askReview: AskReview | null;
+  try {
+    askReview = askReviewFromEnv(env);
+  } catch (err) {
+    return { error: `ACS ask review: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  try {
+    return { options: { askLedger: new AskLedger(askLedgerPath(env)), askReview } };
+  } catch (err) {
+    return { error: `ACS ask ledger: ${err instanceof Error ? err.message : String(err)}` };
+  }
 }
 
 /** The Guardian for a deployment: its per-call policy if one is given, else fail-closed deny. */
@@ -36,7 +60,7 @@ export function guardianEndpointFor(
   base: AcsGuardianOptions = {},
 ): AcsGuardianEndpoint {
   if (policy && 'error' in policy) {
-    return new AcsGuardianEndpoint({ ...base, ready: false, startupError: policy.error });
+    return new AcsGuardianEndpoint({ ...base, askLedger: null, ready: false, startupError: policy.error });
   }
   if (policy) {
     return new AcsGuardianEndpoint({ ...base, policyDigest: policy.digest, evaluator: policyEvaluator(policy) });
@@ -74,8 +98,13 @@ export function mountAcsGuardian(
     (orchestratorWithoutPolicy && !(options.policy && 'error' in options.policy)
       ? guardianEndpointFor({
           error: 'RE_ACS_VOTE_ORCHESTRATOR is on but no per-call policy (RE_ACS_POLICY_PATH) is loaded: the voters\' corpusDigest cannot be checked',
-        })
-      : guardianEndpointFor(options.policy));
+        }, options.guardian)
+      : guardianEndpointFor(options.policy, options.guardian));
+  // Asks still pending from before a restart, or that the lifecycle has not
+  // acknowledged, are registered again (RealityEngine_CI#1187).
+  void endpoint.registerPendingAsks().then((r) => {
+    if (r.failed.length) console.warn(`ACS asks: ${r.failed.length} not registered with the lifecycle review: ${r.failed.join('; ')}`);
+  });
   const orchestrator =
     options.orchestrator ??
     (options.instances

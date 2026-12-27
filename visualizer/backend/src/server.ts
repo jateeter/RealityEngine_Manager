@@ -19,7 +19,7 @@ import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { mountLocalAiPanel } from './localai/http.js';
-import { acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
+import { acsAskOptionsFromEnv, acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
 
@@ -1201,12 +1201,25 @@ mountLocalAiPanel(app, () => registryServices);
 // RE_ACS_POLICY_PATH decides (RealityEngine_CI#1175: config/acs-mcp-policy.json,
 // generated from the MCP manifest); a policy that does not load refuses startup,
 // and with none every hook is denied.
-mountAcsGuardian(app, {
-  instances: () => engineInstances,
-  useOrchestratorEvaluator: acsVoteOrchestratorEnabled(),
-  policy: acsPolicyFromEnv(),
-  instanceKeysFile: process.env['RE_ACS_INSTANCE_KEYS_FILE']?.trim() || undefined,
-});
+//
+// Asks persist in a ledger under the state directory and, with LIFECYCLE_URL and
+// LIFECYCLE_GUARDIAN_TOKEN_FILE, are decided in the asset-storage lifecycle by a
+// signed-in reviewer (RealityEngine_CI#1187); a ledger that does not verify
+// refuses the Guardian's start.
+{
+  const askOptions = acsAskOptionsFromEnv();
+  const policy = acsPolicyFromEnv();
+  mountAcsGuardian(app, {
+    instances: () => engineInstances,
+    useOrchestratorEvaluator: acsVoteOrchestratorEnabled(),
+    policy: 'error' in askOptions ? { error: askOptions.error } : policy,
+    guardian: 'options' in askOptions ? askOptions.options : undefined,
+    instanceKeysFile: process.env['RE_ACS_INSTANCE_KEYS_FILE']?.trim() || undefined,
+  });
+  if ('options' in askOptions) {
+    console.log(`ACS asks: ledger ${askOptions.options.askLedger?.file}; review ${askOptions.options.askReview ? `lifecycle ${askOptions.options.askReview.where}` : 'local (#473 approver certificate)'}`);
+  }
+}
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
