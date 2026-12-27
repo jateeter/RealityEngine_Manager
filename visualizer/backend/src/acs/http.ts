@@ -38,19 +38,26 @@ export interface MountAcsOptions {
  * (RealityEngine_CI#1187): the ledger at RE_ACS_ASK_LEDGER (default under
  * RE_INSTANCE_STATE_DIR), and the lifecycle review when LIFECYCLE_URL and
  * LIFECYCLE_GUARDIAN_TOKEN_FILE are set. A ledger that does not verify refuses
- * the Guardian's start rather than forgetting what was pending.
+ * the Guardian's start rather than forgetting what was pending (the endpoint
+ * checks that). A state directory that cannot be written keeps asks in memory,
+ * as before #1187, and says so: refusing every hook for want of a directory
+ * would turn a lost restart into a lost Guardian.
  */
-export function acsAskOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): { options: AcsGuardianOptions } | { error: string } {
+export function acsAskOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): { options: AcsGuardianOptions; warning?: string } | { error: string } {
   let askReview: AskReview | null;
   try {
     askReview = askReviewFromEnv(env);
   } catch (err) {
     return { error: `ACS ask review: ${err instanceof Error ? err.message : String(err)}` };
   }
+  const file = askLedgerPath(env);
   try {
-    return { options: { askLedger: new AskLedger(askLedgerPath(env)), askReview } };
+    return { options: { askLedger: new AskLedger(file), askReview } };
   } catch (err) {
-    return { error: `ACS ask ledger: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      options: { askLedger: null, askReview },
+      warning: `ACS ask ledger ${file} cannot be created (${err instanceof Error ? err.message : String(err)}): asks are kept in memory and do not survive a restart`,
+    };
   }
 }
 

@@ -226,3 +226,26 @@ describe('without a lifecycle review, Manager\'s own approval (#473) admits the 
     expect(await call(local, write(), { askId })).toMatchObject({ disposition: 'deny', reason_code: 'ask_already_used' });
   });
 });
+
+describe('acsAskOptionsFromEnv (RealityEngine_CI#1187)', () => {
+  it('a ledger under the state directory, the lifecycle review only with its URL and guardian token', async () => {
+    const { acsAskOptionsFromEnv } = await import('../acs/http.js');
+    const state = join(dir, `state-${randomUUID()}`);
+    const local = acsAskOptionsFromEnv({ RE_INSTANCE_STATE_DIR: state });
+    expect('options' in local && local.options.askLedger?.file).toBe(join(state, 'manager', 'acs-asks.jsonl'));
+    expect('options' in local && local.options.askReview).toBeNull();
+    const tokenFile = join(dir, `guardian-${randomUUID()}`);
+    writeFileSync(tokenFile, `${GUARDIAN_TOKEN}\n`, { mode: 0o600 });
+    const reviewed = acsAskOptionsFromEnv({ RE_INSTANCE_STATE_DIR: state, LIFECYCLE_URL: lcUrl, LIFECYCLE_GUARDIAN_TOKEN_FILE: tokenFile });
+    expect('options' in reviewed && reviewed.options.askReview?.where).toBe(lcUrl);
+  });
+
+  it('a state directory that cannot be written keeps asks in memory and warns, rather than refusing the Guardian', async () => {
+    const { acsAskOptionsFromEnv } = await import('../acs/http.js');
+    const blocker = join(dir, `file-${randomUUID()}`);
+    writeFileSync(blocker, 'not a directory');
+    const r = acsAskOptionsFromEnv({ RE_ACS_ASK_LEDGER: join(blocker, 'acs-asks.jsonl') });
+    expect('options' in r && r.options.askLedger).toBeNull();
+    expect('warning' in r && r.warning).toMatch(/kept in memory/);
+  });
+});

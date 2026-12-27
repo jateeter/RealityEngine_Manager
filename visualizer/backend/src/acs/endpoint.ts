@@ -194,6 +194,7 @@ export class AcsGuardianEndpoint {
   private readonly replayGuard: AcsReplayGuard;
   private readonly dispositions: AcsDispositionEngine;
   private readonly askReview: AskReview | null;
+  private readonly askLedgerFile: string | null;
   private readonly admitting = new Set<string>();
   private readonly sessions = new Map<string, SessionState>();
   private readonly requireIncomingSignature: boolean;
@@ -216,6 +217,7 @@ export class AcsGuardianEndpoint {
       now: this.now,
     });
     this.askReview = options.askReview ?? null;
+    this.askLedgerFile = options.askLedger?.file ?? null;
     const dispositionOptions = {
       defaultSessionExposureBudgetMs: options.sessionExposureBudgetMs ?? 60_000,
       now: this.now,
@@ -269,6 +271,9 @@ export class AcsGuardianEndpoint {
       policy_digest: this.policyDigest,
       active_sessions: this.sessions.size,
       pending_asks: this.dispositions.listAsks('pending').length,
+      // Where asks persist and who decides them (RealityEngine_CI#1187).
+      ask_ledger: this.askLedgerFile,
+      ask_review: this.askReview ? { host: 'lifecycle', url: this.askReview.where } : { host: 'local' },
       ...(this.orchestratorStatusProvider ? { orchestrator: this.orchestratorStatusProvider() } : {}),
       error_codes: ACS_ERROR_CODES,
     };

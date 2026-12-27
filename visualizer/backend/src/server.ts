@@ -1216,8 +1216,9 @@ mountLocalAiPanel(app, () => registryServices);
     guardian: 'options' in askOptions ? askOptions.options : undefined,
     instanceKeysFile: process.env['RE_ACS_INSTANCE_KEYS_FILE']?.trim() || undefined,
   });
+  if ('warning' in askOptions && askOptions.warning) console.warn(askOptions.warning);
   if ('options' in askOptions) {
-    console.log(`ACS asks: ledger ${askOptions.options.askLedger?.file}; review ${askOptions.options.askReview ? `lifecycle ${askOptions.options.askReview.where}` : 'local (#473 approver certificate)'}`);
+    console.log(`ACS asks: ledger ${askOptions.options.askLedger?.file ?? 'none (memory)'}; review ${askOptions.options.askReview ? `lifecycle ${askOptions.options.askReview.where}` : 'local (#473 approver certificate)'}`);
   }
 }
 
