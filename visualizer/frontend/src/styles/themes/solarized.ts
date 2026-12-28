@@ -59,6 +59,16 @@ const tokens: ThemeDef['tokens'] = {
     fill: 'rgba(203,75,22,0.12)',
     edge: '#cb4b16',
   },
+  a2a: {
+    node: '#2aa198',
+    fill: 'rgba(42,161,152,0.14)',
+    edge: '#2aa198',
+  },
+  mcp: {
+    node: '#b58900',
+    fill: 'rgba(181,137,0,0.14)',
+    edge: '#b58900',
+  },
   card: {
     firedFill:   '#321414',
     firedStroke: '#dc322f',

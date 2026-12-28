@@ -78,6 +78,22 @@ describe('applyNodeTypeFilter', () => {
     );
     expect(result.has('__openclaw_portal_energy__')).toBe(true);
   });
+
+  it('detects A2A agent and MCP gateway nodes by ID regardless of role field (#489)', () => {
+    const extNodes: FilterableNode[] = [
+      { id: '__a2a_agent_document-review__', role: 'standard' },
+      { id: '__mcp_gateway__', role: 'standard' },
+      { id: 'mach-plain', role: 'standard' },
+    ];
+    const a2aOnly = applyNodeTypeFilter(extNodes, new Set<FilterNodeType>(['a2a-agent']));
+    expect(a2aOnly.has('__a2a_agent_document-review__')).toBe(true);
+    expect(a2aOnly.has('__mcp_gateway__')).toBe(false);
+    expect(a2aOnly.has('mach-plain')).toBe(false);
+
+    const mcpOnly = applyNodeTypeFilter(extNodes, new Set<FilterNodeType>(['mcp-gateway']));
+    expect(mcpOnly.has('__mcp_gateway__')).toBe(true);
+    expect(mcpOnly.has('__a2a_agent_document-review__')).toBe(false);
+  });
 });
 
 // ── applyPortalFocusFilter ────────────────────────────────────────────────────
@@ -121,6 +137,25 @@ describe('applyPortalFocusFilter', () => {
     const { visibleNodeIds } = applyPortalFocusFilter(machines, objEdges);
     expect(visibleNodeIds.has('disp-1')).toBe(true);
     expect(visibleNodeIds.has('__openclaw_portal_healthservices__')).toBe(true);
+  });
+
+  it('includes A2A agents, MCP gateway, and their connected dispatchers (#489)', () => {
+    const extNodes: FilterableNode[] = [
+      ...machines,
+      { id: 'doc-wf', role: 'standard', domain: 'ai' },
+      { id: '__a2a_agent_doc-reviewer__', role: 'a2a-agent' },
+      { id: '__mcp_gateway__', role: 'mcp-gateway' },
+    ];
+    const extEdges: FilterableEdge[] = [
+      ...edges,
+      { source: 'doc-wf', target: '__a2a_agent_doc-reviewer__' },
+      { source: '__a2a_agent_doc-reviewer__', target: '__mcp_gateway__' },
+    ];
+    const { visibleNodeIds } = applyPortalFocusFilter(extNodes, extEdges);
+    expect(visibleNodeIds.has('__a2a_agent_doc-reviewer__')).toBe(true);
+    expect(visibleNodeIds.has('__mcp_gateway__')).toBe(true);
+    expect(visibleNodeIds.has('doc-wf')).toBe(true);
+    expect(visibleNodeIds.has('mach-1')).toBe(false);
   });
 });
 

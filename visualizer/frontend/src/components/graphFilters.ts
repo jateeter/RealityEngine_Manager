@@ -6,7 +6,7 @@
  */
 
 import type { NodeRole } from './machineDomains';
-import { isPortalNode } from './machineDomains';
+import { isPortalNode, isA2AAgentNode, isMcpGatewayNode } from './machineDomains';
 
 // ── Node role categories available in the filter UI ──────────────────────────
 
@@ -15,6 +15,8 @@ export type FilterNodeType =
   | 'interconnect'
   | 'agent-dispatcher'
   | 'openclaw-virtual'
+  | 'a2a-agent'
+  | 'mcp-gateway'
   | 'pe-source';
 
 export const ALL_FILTER_NODE_TYPES: FilterNodeType[] = [
@@ -22,6 +24,8 @@ export const ALL_FILTER_NODE_TYPES: FilterNodeType[] = [
   'interconnect',
   'agent-dispatcher',
   'openclaw-virtual',
+  'a2a-agent',
+  'mcp-gateway',
   'pe-source',
 ];
 
@@ -30,6 +34,8 @@ export const FILTER_NODE_TYPE_LABELS: Record<FilterNodeType, string> = {
   'interconnect':      'Interconnects',
   'agent-dispatcher':  'Agent Dispatchers',
   'openclaw-virtual':  'Portals',
+  'a2a-agent':         'A2A Agents',
+  'mcp-gateway':       'MCP Gateway',
   'pe-source':         'PE Sources',
 };
 
@@ -37,7 +43,7 @@ export const FILTER_NODE_TYPE_LABELS: Record<FilterNodeType, string> = {
 
 export interface FilterableNode {
   id: string;
-  role?: NodeRole | 'openclaw-virtual' | 'pe-source';
+  role?: NodeRole | 'openclaw-virtual' | 'a2a-agent' | 'mcp-gateway' | 'pe-source';
   domain?: string;
   inputMapping?: { offset: number; length: number };
 }
@@ -73,7 +79,11 @@ export function applyNodeTypeFilter<N extends FilterableNode>(
       .filter(n => {
         const role = isPortalNode(n.id)
           ? 'openclaw-virtual'
-          : (n.role ?? 'standard');
+          : isA2AAgentNode(n.id)
+            ? 'a2a-agent'
+            : isMcpGatewayNode(n.id)
+              ? 'mcp-gateway'
+              : (n.role ?? 'standard');
         return enabledTypes.has(role as FilterNodeType);
       })
       .map(n => n.id),
@@ -81,15 +91,20 @@ export function applyNodeTypeFilter<N extends FilterableNode>(
 }
 
 /**
- * Returns nodes that are either portal nodes or directly connected (via an edge)
- * to a portal node — i.e. agent-dispatchers in the same domain.
+ * Returns nodes that are portal / external interconnect nodes (portals, A2A
+ * agents, MCP gateway) or directly connected (via an edge) to one — i.e.
+ * agent-dispatchers in the same domain.
  * Edges are scoped to those whose both endpoints survive.
  */
 export function applyPortalFocusFilter<N extends FilterableNode, E extends FilterableEdge>(
   nodes: N[],
   edges: E[],
 ): { visibleNodeIds: Set<string>; visibleEdgeIds: Set<number> } {
-  const portalIds = new Set(nodes.filter(n => isPortalNode(n.id)).map(n => n.id));
+  const portalIds = new Set(
+    nodes
+      .filter(n => isPortalNode(n.id) || isA2AAgentNode(n.id) || isMcpGatewayNode(n.id))
+      .map(n => n.id),
+  );
 
   // Collect machine IDs that are connected to a portal node
   const connectedIds = new Set<string>();

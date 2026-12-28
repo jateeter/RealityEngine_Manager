@@ -425,6 +425,8 @@ export function domainLabel(domain: DomainId): string {
 
 // ── Node roles ────────────────────────────────────────────────────────────────
 
+import type { PEA2AStatus, PEIntegrationsStatus } from '../types';
+
 export type NodeRole = 'standard' | 'interconnect' | 'agent-dispatcher';
 
 export function getNodeRole(m: MinimalMachine): NodeRole {
@@ -442,6 +444,31 @@ export function getNodeRole(m: MinimalMachine): NodeRole {
   return 'standard';
 }
 
+/**
+ * True for any machine that dispatches work to an A2A agent (#489):
+ * classic `agent-dispatcher` machines as well as cloneable document-workflow
+ * dispatchers and machines carrying explicit `agentBinding` or
+ * `documentAssetWorkflow` metadata.
+ */
+export function isA2ADispatcherMachine(m: MinimalMachine): boolean {
+  if (getNodeRole(m) === 'agent-dispatcher') return true;
+  const meta = m.metadata ?? {};
+  const tags = Array.isArray(meta.tags)
+    ? meta.tags.map(t => String(t).toLowerCase())
+    : [];
+  if (
+    tags.includes('cloneable-template') ||
+    tags.includes('document-workflow-dispatcher') ||
+    tags.includes('dispatchable-agent')
+  ) {
+    return true;
+  }
+  if (meta.documentAssetWorkflow || meta.agentBinding) {
+    return true;
+  }
+  return false;
+}
+
 // The perceptual-space region reserved for OpenClaw ACP completion signals.
 export const OPENCLAW_PS_REGION = { offset: 4210, length: 4 } as const;
 
@@ -449,7 +476,7 @@ export const OPENCLAW_PS_REGION = { offset: 4210, length: 4 } as const;
 // It is never stored in the machine corpus.
 export const OPENCLAW_NODE_ID = '__openclaw__' as const;
 
-// Per-domain OpenClaw portal — one virtual node per domain that has dispatchers.
+// Per-domain agent portal — one virtual node per domain that has dispatchers.
 export function portalNodeId(domain: DomainId): string {
   return `__openclaw_portal_${domain}__`;
 }
@@ -458,8 +485,34 @@ export function isPortalNode(id: string): boolean {
   return id.startsWith('__openclaw_portal_');
 }
 
+// Synthetic node IDs for A2A agent endpoints and the MCP gateway (#489).
+export function a2aAgentNodeId(agentName: string): string {
+  return `__a2a_agent_${agentName}__`;
+}
+
+export function isA2AAgentNode(id: string): boolean {
+  return id.startsWith('__a2a_agent_');
+}
+
+export const MCP_GATEWAY_NODE_ID = '__mcp_gateway__' as const;
+
+export function isMcpGatewayNode(id: string): boolean {
+  return id === MCP_GATEWAY_NODE_ID;
+}
+
+export function isExternalInterconnectNode(id: string): boolean {
+  return isPortalNode(id) || isA2AAgentNode(id) || isMcpGatewayNode(id);
+}
+
+export type PortalTransportLabel = 'OpenClaw Portal' | 'Agent Portal';
+
+export function portalDisplayLabel(openClawEnabled: boolean): PortalTransportLabel {
+  return openClawEnabled ? 'OpenClaw Portal' : 'Agent Portal';
+}
+
 export interface PortalNodeMetadata {
   isPortal: true;
+  transportLabel: PortalTransportLabel;
   domainId: DomainId;
   domainLabel: string;
   domainColor: string;
@@ -468,6 +521,56 @@ export interface PortalNodeMetadata {
   semanticLanes: Array<{ fromDomain: string; toDomain: string }>;
   acpPsRegion: string;
   dispatcherCount: number;
+}
+
+export interface A2AAgentNodeMetadata {
+  isA2AAgent: true;
+  agentName: string;
+  participation: string;
+  enabled: boolean;
+  reA2aVersion?: string;
+  a2aVersion?: string;
+  acsVersion?: string;
+  tlsProfile?: string;
+  mcpWrapped: boolean;
+  policyDigest?: string | null;
+  openSessions: number;
+  pendingAsksCount: number;
+  telemetry: {
+    dispatchesTotal: number;
+    dispatchesDelivered: number;
+    dispatchesParked: number;
+    dispatchesFailed: number;
+    ingressTotal: number;
+    ingressCommitted: number;
+    mcpCallsTotal: number;
+  };
+  linkedDispatchers: Array<{ id: string; name: string }>;
+}
+
+export interface McpGatewayNodeMetadata {
+  isMcpGateway: true;
+  label: string;
+  transport: string;
+  mcpWrapped: boolean;
+  integrationEnabled: boolean;
+  integrationConnected: boolean;
+  mcpCallsTotal: number;
+  allowedTools: string[];
+  linkedAgents: string[];
+  linkedDispatchers: Array<{ id: string; name: string }>;
+}
+
+export interface ExternalInterconnectEdge {
+  source: string;
+  target: string;
+  kind: 'a2a-dispatch' | 'mcp-tool';
+}
+
+export interface ExternalInterconnectsResult {
+  a2aAgents: Map<string, A2AAgentNodeMetadata>;
+  mcpGateway: McpGatewayNodeMetadata | null;
+  edges: ExternalInterconnectEdge[];
 }
 
 export interface PortalSourceNode {
@@ -487,17 +590,19 @@ export interface PortalSourceEdge {
 }
 
 /**
- * Builds the canonical per-domain OpenClaw portal metadata map (keyed by
+ * Builds the canonical per-domain agent portal metadata map (keyed by
  * `portalNodeId(domain)`) shared by both 2D (`MachineGraphView`) and 3D
- * (`Graph3DView`) views so portal tooltips never drift (#488).
+ * (`Graph3DView`) views so portal tooltips never drift (#488, #489).
  */
 export function buildDomainPortals(
   nodes: readonly PortalSourceNode[],
   edges: readonly PortalSourceEdge[],
+  options?: { openClawEnabled?: boolean },
 ): Map<string, PortalNodeMetadata> {
+  const transportLabel = portalDisplayLabel(Boolean(options?.openClawEnabled));
   const domainById = new Map<string, DomainId>();
   const resolvedNodes = nodes
-    .filter(n => !isPortalNode(n.id))
+    .filter(n => !isExternalInterconnectNode(n.id))
     .map(n => {
       const domain = (
         n.domain && Object.prototype.hasOwnProperty.call(DOMAINS, n.domain)
@@ -547,6 +652,7 @@ export function buildDomainPortals(
 
     result.set(portalNodeId(domain), {
       isPortal: true,
+      transportLabel,
       domainId: domain,
       domainLabel: domDef.label,
       domainColor: domDef.color,
@@ -568,4 +674,175 @@ export function buildDomainPortals(
   }
 
   return result;
+}
+
+function explicitBoundAgent(meta: Record<string, any> | undefined): string | null {
+  if (!meta) return null;
+  const binding = meta.agentBinding;
+  if (typeof binding === 'string' && binding.trim()) return binding.trim();
+  if (binding && typeof binding === 'object') {
+    const candidate = binding.agentName ?? binding.agentId ?? binding.agent ?? binding.name;
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  const workflow = meta.documentAssetWorkflow;
+  if (workflow && typeof workflow === 'object') {
+    const candidate = workflow.agentName ?? workflow.agentId ?? workflow.agent;
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return null;
+}
+
+/**
+ * Builds canonical A2A agent nodes, MCP gateway node, and interconnect edges
+ * shared by both 2D (`MachineGraphView`) and 3D (`Graph3DView`) views (#489).
+ */
+export function buildExternalInterconnects(
+  nodes: readonly PortalSourceNode[],
+  options: {
+    a2aStatus?: PEA2AStatus | null;
+    integrationsStatus?: PEIntegrationsStatus | null;
+    pendingAsksCount?: number;
+    openClawEnabled?: boolean;
+    portalDomains?: readonly DomainId[];
+  } = {},
+): ExternalInterconnectsResult {
+  const {
+    a2aStatus = null,
+    integrationsStatus = null,
+    pendingAsksCount = 0,
+    openClawEnabled = false,
+    portalDomains = [],
+  } = options;
+
+  const a2aAgents = new Map<string, A2AAgentNodeMetadata>();
+  const edges: ExternalInterconnectEdge[] = [];
+
+  const realNodes = nodes.filter(n => !isExternalInterconnectNode(n.id));
+  const dispatchers = realNodes.filter(n => isA2ADispatcherMachine(n));
+
+  // Resolve directory agent names from PE A2A status.
+  const dirAgentsRaw = Array.isArray(a2aStatus?.directory?.agents)
+    ? a2aStatus!.directory!.agents!
+    : [];
+  const agentNames: string[] = [];
+  const seenNames = new Set<string>();
+  for (const raw of dirAgentsRaw) {
+    const name = String(raw ?? '').trim();
+    if (!name || seenNames.has(name)) continue;
+    seenNames.add(name);
+    agentNames.push(name);
+  }
+  if (
+    agentNames.length === 0 &&
+    (a2aStatus?.enabled || a2aStatus?.participation === 'active' || (a2aStatus?.directory?.agentCount ?? 0) > 0)
+  ) {
+    agentNames.push('a2a-gateway');
+  }
+
+  const tel = a2aStatus?.telemetry;
+  const normalizedTel = {
+    dispatchesTotal:     tel?.dispatchesTotal     ?? 0,
+    dispatchesDelivered: tel?.dispatchesDelivered ?? 0,
+    dispatchesParked:    tel?.dispatchesParked    ?? 0,
+    dispatchesFailed:    tel?.dispatchesFailed    ?? 0,
+    ingressTotal:        tel?.ingressTotal        ?? 0,
+    ingressCommitted:    tel?.ingressCommitted    ?? 0,
+    mcpCallsTotal:       tel?.mcpCallsTotal       ?? 0,
+  };
+
+  const edgeKeys = new Set<string>();
+  const addEdge = (source: string, target: string, kind: 'a2a-dispatch' | 'mcp-tool') => {
+    const k = `${source}|${target}|${kind}`;
+    if (edgeKeys.has(k)) return;
+    edgeKeys.add(k);
+    edges.push({ source, target, kind });
+  };
+
+  const agentNameSet = new Set(agentNames.map(a => a.toLowerCase()));
+
+  for (const agentName of agentNames) {
+    const nodeId = a2aAgentNodeId(agentName);
+    const matchedDispatchers = dispatchers.filter(d => {
+      const bound = explicitBoundAgent(d.metadata);
+      if (!bound) return true;
+      const lower = bound.toLowerCase();
+      if (lower === agentName.toLowerCase()) return true;
+      // If bound to a name not in directory, still connect so the link is not dropped.
+      return !agentNameSet.has(lower);
+    });
+
+    a2aAgents.set(nodeId, {
+      isA2AAgent: true,
+      agentName,
+      participation: a2aStatus?.participation ?? (a2aStatus?.enabled ? 'active' : 'not-active'),
+      enabled: Boolean(a2aStatus?.enabled),
+      reA2aVersion: a2aStatus?.agbom?.reA2aVersion ?? a2aStatus?.reA2aVersion,
+      a2aVersion: a2aStatus?.agbom?.a2aVersion ?? a2aStatus?.a2aVersion,
+      acsVersion: a2aStatus?.agbom?.acsVersion ?? a2aStatus?.acsVersion,
+      tlsProfile: a2aStatus?.agbom?.tlsProfile,
+      mcpWrapped: Boolean(a2aStatus?.agbom?.mcpWrapped),
+      policyDigest: a2aStatus?.policyDigest ?? null,
+      openSessions: a2aStatus?.openSessions ?? 0,
+      pendingAsksCount,
+      telemetry: normalizedTel,
+      linkedDispatchers: matchedDispatchers.map(d => ({ id: d.id, name: d.name })),
+    });
+
+    for (const d of matchedDispatchers) {
+      // Avoid redundant direct edge when OpenClaw is off and the dispatcher
+      // already routes through its domain Agent Portal — wait: keep direct
+      // edges for non-agent-dispatcher A2A workflow machines (like
+      // cloneable-template / document-workflow-dispatcher), and connect domain
+      // Agent Portals to the A2A agent as well so every path is traceable.
+      addEdge(d.id, nodeId, 'a2a-dispatch');
+    }
+
+    if (!openClawEnabled) {
+      for (const dom of portalDomains) {
+        addEdge(portalNodeId(dom), nodeId, 'a2a-dispatch');
+      }
+    }
+  }
+
+  // MCP gateway node — surfaced when ACS wraps MCP, MCP calls were observed,
+  // or the PE integrations status reports an `mcp` entry.
+  const mcpEntry = integrationsStatus?.mcp as (Record<string, any> | undefined);
+  const mcpWrapped = Boolean(a2aStatus?.agbom?.mcpWrapped);
+  const mcpCallsTotal = normalizedTel.mcpCallsTotal;
+  const hasMcp = mcpWrapped || mcpCallsTotal > 0 || Boolean(mcpEntry);
+
+  let mcpGateway: McpGatewayNodeMetadata | null = null;
+  if (hasMcp) {
+    const allowedTools = Array.isArray(mcpEntry?.allowedTools)
+      ? mcpEntry!.allowedTools.map(String)
+      : [];
+    const transport = typeof mcpEntry?.transport === 'string' && mcpEntry.transport
+      ? mcpEntry.transport
+      : (mcpWrapped ? 'ACS-wrapped MCP' : 'MCP');
+
+    mcpGateway = {
+      isMcpGateway: true,
+      label: mcpWrapped ? 'MCP Gateway (ACS)' : 'MCP Gateway',
+      transport,
+      mcpWrapped,
+      integrationEnabled: Boolean(mcpEntry?.enabled),
+      integrationConnected: Boolean(mcpEntry?.connected),
+      mcpCallsTotal,
+      allowedTools,
+      linkedAgents: [...agentNames],
+      linkedDispatchers: dispatchers.map(d => ({ id: d.id, name: d.name })),
+    };
+
+    if (agentNames.length > 0) {
+      for (const agentName of agentNames) {
+        addEdge(a2aAgentNodeId(agentName), MCP_GATEWAY_NODE_ID, 'mcp-tool');
+      }
+    } else {
+      for (const d of dispatchers) {
+        addEdge(d.id, MCP_GATEWAY_NODE_ID, 'mcp-tool');
+      }
+    }
+  }
+
+  return { a2aAgents, mcpGateway, edges };
 }

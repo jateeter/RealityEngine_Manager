@@ -68,6 +68,16 @@ export interface VizThemeTokens {
     fill: string;
     edge: string;
   };
+  a2a: {
+    node: string;
+    fill: string;
+    edge: string;
+  };
+  mcp: {
+    node: string;
+    fill: string;
+    edge: string;
+  };
   /** Hex/rgba values for the five node card states (fired stroke/fill are separate) */
   card: {
     firedFill:   string;

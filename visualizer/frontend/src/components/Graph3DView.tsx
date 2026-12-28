@@ -9,13 +9,14 @@
  * Non-intersecting layout is ensured by 3D domain anchoring.
  */
 
-import React, { useEffect, useLayoutEffect, useRef, useCallback, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react';
 import ReactDOM from 'react-dom';
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { useVisualizerStore, currentMachineSelection } from '../store';
 import { filterGraph } from '../machineSelection';
+import type { PEA2AStatus, PEIntegrationsStatus } from '../types';
 import {
   classifyMachine,
   DOMAINS,
@@ -26,7 +27,12 @@ import {
   OPENCLAW_PS_REGION,
   portalNodeId,
   isPortalNode,
+  isA2AAgentNode,
+  MCP_GATEWAY_NODE_ID,
+  isMcpGatewayNode,
+  isExternalInterconnectNode,
   buildDomainPortals,
+  buildExternalInterconnects,
 } from './machineDomains';
 import { composeFilters } from './graphFilters';
 import { useTheme } from '../contexts/ThemeContext';
@@ -42,7 +48,7 @@ interface MachineNode3D {
   metadata: Record<string, any>;
   domain: DomainId;
   isExternal: boolean;
-  role?: NodeRole | 'openclaw-virtual';
+  role?: NodeRole | 'openclaw-virtual' | 'a2a-agent' | 'mcp-gateway';
   // 3d-force-graph managed
   x?: number;
   y?: number;
@@ -61,6 +67,8 @@ interface MachineEdge3D {
   targetRegion: { offset: number; length: number };
   overlap: boolean;
   isAcpEdge?: boolean;
+  isA2AEdge?: boolean;
+  isMcpEdge?: boolean;
 }
 
 
@@ -405,6 +413,12 @@ type Graph3DViewProps =
       eventNodes?: never;
       eventEdges?: never;
       onMachineHover: MachineHoverHandler;
+      /** Live PE A2A status for rendering A2A agent interconnect nodes (#489). */
+      a2aStatus?: PEA2AStatus | null;
+      /** Live PE integrations status for MCP gateway and portal labeling (#489). */
+      integrationsStatus?: PEIntegrationsStatus | null;
+      /** Count of pending ACS ask approvals (#489). */
+      pendingAsksCount?: number;
     }
   | {
       /** Per-machine CES: nodes are Reality Events, supplied by the parent. */
@@ -413,6 +427,9 @@ type Graph3DViewProps =
       eventEdges?: Array<{ source: string; target: string }>;
       /** Machines-mode only — events mode raycasts no machine spheres. */
       onMachineHover?: never;
+      a2aStatus?: never;
+      integrationsStatus?: never;
+      pendingAsksCount?: never;
     };
 
 export const Graph3DView: React.FC<Graph3DViewProps> = ({
@@ -420,8 +437,33 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
   eventNodes,
   eventEdges,
   onMachineHover,
+  a2aStatus = null,
+  integrationsStatus = null,
+  pendingAsksCount = 0,
 }) => {
   const { tokens: themeTokens } = useTheme();
+  const openClawEnabled = Boolean(
+    integrationsStatus?.acp?.enabled || integrationsStatus?.openclaw?.enabled,
+  );
+  const a2aStatusRef = useRef(a2aStatus);
+  const integrationsStatusRef = useRef(integrationsStatus);
+  const pendingAsksCountRef = useRef(pendingAsksCount);
+  useEffect(() => { a2aStatusRef.current = a2aStatus; }, [a2aStatus]);
+  useEffect(() => { integrationsStatusRef.current = integrationsStatus; }, [integrationsStatus]);
+  useEffect(() => { pendingAsksCountRef.current = pendingAsksCount; }, [pendingAsksCount]);
+
+  // Structural key so telemetry-only ticks do not recreate the WebGL scene.
+  const externalTopologyKey = useMemo(() => {
+    const agents = Array.isArray(a2aStatus?.directory?.agents)
+      ? [...a2aStatus!.directory!.agents!].map(String).sort().join(',')
+      : (a2aStatus?.enabled || a2aStatus?.participation === 'active' ? 'a2a-gateway' : '');
+    const hasMcp = Boolean(
+      a2aStatus?.agbom?.mcpWrapped ||
+      (a2aStatus?.telemetry?.mcpCallsTotal ?? 0) > 0 ||
+      integrationsStatus?.mcp,
+    );
+    return `${openClawEnabled ? 'oc:1' : 'oc:0'}|${agents}|${hasMcp ? 'mcp:1' : 'mcp:0'}`;
+  }, [a2aStatus, integrationsStatus, openClawEnabled]);
 
   const onMachineHoverRef = useRef(onMachineHover);
   useEffect(() => { onMachineHoverRef.current = onMachineHover; }, [onMachineHover]);
@@ -550,7 +592,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     // Machines mode
     if (!graphData || graphData.nodes.length === 0) return;
     return mountMachinesGraph();
-  }, [graphData, mode, eventNodes, eventEdges]);
+  }, [graphData, mode, eventNodes, eventEdges, externalTopologyKey]);
 
   // ── Size the canvas to its container, not the window ──────────────────────
   // 3d-force-graph defaults to window.innerWidth × innerHeight. Beside the
@@ -607,7 +649,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     );
 
     const visibleNodes = allNodes.filter(n =>
-      selected.has(n.domain) && visibleNodeIds.has(n.id),
+      ((isA2AAgentNode(n.id) || isMcpGatewayNode(n.id)) ? selected.size > 0 : selected.has(n.domain)) &&
+      visibleNodeIds.has(n.id),
     );
     const visibleIds = new Set(visibleNodes.map(n => n.id));
     const visibleLinks = allLinks.filter((e, i) => {
@@ -648,8 +691,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
 
     const links: MachineEdge3D[] = data.edges.map(e => ({ ...e }));
 
-    // ── Per-domain OpenClaw portal nodes (3D) ──────────────────────────────────
-    const domainPortals = buildDomainPortals(nodes, links);
+    // ── Per-domain agent portal nodes (3D) ────────────────────────────────────
+    const domainPortals = buildDomainPortals(nodes, links, { openClawEnabled });
     const dispatchersByDomain = new Map<DomainId, MachineNode3D[]>();
     for (const n of nodes) {
       if (n.role !== 'agent-dispatcher') continue;
@@ -658,20 +701,23 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       dispatchersByDomain.get(dom)!.push(n);
     }
 
+    const portalDomains: DomainId[] = [];
     for (const [domain, domainDispatchers] of dispatchersByDomain) {
       const pid    = portalNodeId(domain);
       const anchor = domainAnchor3D(domain);
       const portalMeta = domainPortals.get(pid);
+      const transportLabel = portalMeta?.transportLabel ?? (openClawEnabled ? 'OpenClaw Portal' : 'Agent Portal');
+      portalDomains.push(domain);
       const portalNode: MachineNode3D = {
         id:            pid,
-        name:          `OpenClaw Portal · ${DOMAINS[domain].label}`,
-        description:   `Domain ACP portal — ${domainDispatchers.length} dispatcher(s)`,
+        name:          `${transportLabel} · ${DOMAINS[domain].label}`,
+        description:   `${transportLabel} — ${domainDispatchers.length} dispatcher(s)`,
         inputMapping:  OPENCLAW_PS_REGION,
         outputMapping: OPENCLAW_PS_REGION,
         metadata:      {
           virtual: true,
           ...(portalMeta ?? {
-            isPortal: true, domainId: domain,
+            isPortal: true, transportLabel, domainId: domain,
             domainLabel: DOMAINS[domain].label, domainColor: DOMAINS[domain].color,
             dispatchers: domainDispatchers.map(d => ({ id: d.id, name: d.name })),
             buses: [], semanticLanes: [],
@@ -696,9 +742,72 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
           sourceRegion:  d.outputMapping,
           targetRegion:  OPENCLAW_PS_REGION,
           overlap:       false,
-          isAcpEdge:     true,
+          isAcpEdge:     openClawEnabled,
+          isA2AEdge:     !openClawEnabled,
         });
       }
+    }
+
+    // ── A2A agent & MCP gateway nodes (3D, #489) ──────────────────────────────
+    const ext = buildExternalInterconnects(nodes, {
+      a2aStatus: a2aStatusRef.current,
+      integrationsStatus: integrationsStatusRef.current,
+      pendingAsksCount: pendingAsksCountRef.current,
+      openClawEnabled,
+      portalDomains,
+    });
+    const a2aEntries = Array.from(ext.a2aAgents.entries());
+    a2aEntries.forEach(([nodeId, meta], idx) => {
+      const span = Math.max(1, a2aEntries.length);
+      const x = (idx - (span - 1) / 2) * 260;
+      const y = SPREAD * 1.3;
+      const z = 140;
+      nodes.push({
+        id:            nodeId,
+        name:          `A2A · ${meta.agentName}`,
+        description:   `A2A Agent (${meta.participation})`,
+        inputMapping:  { offset: 0, length: 0 },
+        outputMapping: { offset: 0, length: 0 },
+        metadata:      { virtual: true, ...meta },
+        domain:        'ai',
+        isExternal:    true,
+        role:          'a2a-agent',
+        colorState:    'idle',
+        x, y, z, fx: x, fy: y, fz: z,
+      });
+    });
+
+    if (ext.mcpGateway) {
+      const x = 0;
+      const y = SPREAD * 1.55;
+      const z = -180;
+      nodes.push({
+        id:            MCP_GATEWAY_NODE_ID,
+        name:          ext.mcpGateway.label,
+        description:   `${ext.mcpGateway.transport} (${ext.mcpGateway.mcpCallsTotal} calls)`,
+        inputMapping:  { offset: 0, length: 0 },
+        outputMapping: { offset: 0, length: 0 },
+        metadata:      { virtual: true, ...ext.mcpGateway },
+        domain:        'ai',
+        isExternal:    true,
+        role:          'mcp-gateway',
+        colorState:    'idle',
+        x, y, z, fx: x, fy: y, fz: z,
+      });
+    }
+
+    const nodeIds3D = new Set(nodes.map(n => n.id));
+    for (const edge of ext.edges) {
+      if (!nodeIds3D.has(edge.source) || !nodeIds3D.has(edge.target)) continue;
+      links.push({
+        source:        edge.source,
+        target:        edge.target,
+        sourceRegion:  { offset: 0, length: 0 },
+        targetRegion:  { offset: 0, length: 0 },
+        overlap:       false,
+        isA2AEdge:     edge.kind === 'a2a-dispatch',
+        isMcpEdge:     edge.kind === 'mcp-tool',
+      });
     }
 
     // A node already on screen keeps its place across a refetch, so a load
@@ -715,7 +824,9 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
 
     // Apply initial domain filter
     const selected = new Set(selectedDomainsRef.current);
-    const visibleNodes = nodes.filter(n => selected.has(n.domain));
+    const visibleNodes = nodes.filter(n =>
+      (isA2AAgentNode(n.id) || isMcpGatewayNode(n.id)) ? selected.size > 0 : selected.has(n.domain),
+    );
     const visibleIds = new Set(visibleNodes.map(n => n.id));
     const visibleLinks = links.filter(e => visibleIds.has(e.source) && visibleIds.has(e.target));
 
@@ -723,6 +834,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     const edgeColor  = themeTokens.edge.idle;
     const arrowColor = themeTokens.edge.arrowhead;
     const ocColor    = themeTokens.openclaw.node;
+    const a2aColor   = themeTokens.a2a.node;
+    const mcpColor   = themeTokens.mcp.node;
     const busColor   = themeTokens.bus.interconnectStroke;
 
     // Create the 3D force graph
@@ -740,6 +853,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       .onNodeHover(() => {})
       .nodeColor((node: any) => {
         const n = node as MachineNode3D;
+        if (isA2AAgentNode(n.id)) return a2aColor;
+        if (isMcpGatewayNode(n.id)) return mcpColor;
         if (isPortalNode(n.id)) return ocColor;
         const step = currentStepRef.current;
         const state = getMachineColorState(step?.machineResults?.[n.id]);
@@ -753,22 +868,30 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       .nodeResolution(16)
       .nodeVal((node: any) => {
         const n = node as MachineNode3D;
+        if (isA2AAgentNode(n.id)) return 24;
+        if (isMcpGatewayNode(n.id)) return 22;
         if (isPortalNode(n.id)) return 20;
         if (n.role === 'interconnect') return Math.max(8, Math.min(28, (n.metadata?.sequenceCount ?? 4) * 3));
         return Math.max(4, Math.min(20, (n.metadata?.sequenceCount ?? 3) * 2));
       })
       .linkSource('source')
       .linkTarget('target')
-      .linkColor((link: any) => link.isAcpEdge ? ocColor : edgeColor)
+      .linkColor((link: any) =>
+        link.isMcpEdge ? mcpColor
+        : link.isA2AEdge ? a2aColor
+        : link.isAcpEdge ? ocColor : edgeColor)
       .linkOpacity(0.8)
-      .linkWidth((link: any) => link.isAcpEdge ? 1.5 : 2.5)
+      .linkWidth((link: any) => (link.isA2AEdge || link.isMcpEdge) ? 2.2 : link.isAcpEdge ? 1.5 : 2.5)
       .linkDirectionalArrowLength(8)
       .linkDirectionalArrowRelPos(1)
-      .linkDirectionalArrowColor((link: any) => link.isAcpEdge ? ocColor : arrowColor)
+      .linkDirectionalArrowColor((link: any) =>
+        link.isMcpEdge ? mcpColor
+        : link.isA2AEdge ? a2aColor
+        : link.isAcpEdge ? ocColor : arrowColor)
       .linkDirectionalParticles(0)
       .onNodeClick((node: any) => {
         const n = node as MachineNode3D;
-        if (isPortalNode(n.id)) return;
+        if (isExternalInterconnectNode(n.id)) return;
         loadMachine(n.id);
       })
       .d3AlphaDecay(0.02)
@@ -1081,7 +1204,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     const byDomain = new Map<DomainId, MachineNode3D[]>();
     for (const d of DOMAIN_ORDER) byDomain.set(d, []);
     for (const n of nodes) {
-      if (isPortalNode(n.id)) continue; // portal nodes sit inside their domain hull, not above it
+      if (isExternalInterconnectNode(n.id)) continue; // synthetic portal/A2A/MCP nodes sit outside domain hulls
       if (selected.has(n.domain)) byDomain.get(n.domain)!.push(n);
     }
 
@@ -1170,6 +1293,7 @@ function forceX3D(
 
   function force(alpha: number) {
     for (const node of nodes) {
+      if (isExternalInterconnectNode(node.id)) continue;
       const anchor = domainAnchor3D(node.domain);
       const target = anchor[axis];
       const current = (node as any)[axis] ?? 0;

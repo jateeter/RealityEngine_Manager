@@ -44,7 +44,7 @@ vi.mock('../../contexts/ThemeContext', () => ({
   useTheme: () => ({
     themeId: 'dark',
     setThemeId: vi.fn(),
-    tokens: { bg: {}, text: {}, accent: {}, edge: {}, status: {}, outline: {}, bus: {}, openclaw: {}, card: {} },
+    tokens: { bg: {}, text: {}, accent: {}, edge: {}, status: {}, outline: {}, bus: {}, openclaw: {}, a2a: {}, mcp: {}, card: {} },
   }),
 }));
 
