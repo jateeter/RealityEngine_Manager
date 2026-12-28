@@ -26,6 +26,8 @@ import { renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { useGraph3DMachineHover } from '../useGraph3DMachineHover';
+import { portalNodeId } from '../../components/machineDomains';
+import type { PortalNodeMetadata } from '../../components/machineDomains';
 
 const OPEN_MS = 160;
 const CLOSE_MS = 220;
@@ -33,14 +35,31 @@ const CLOSE_MS = 220;
 /** Container origin; it anchors the fallback when the pointer is unknown. */
 const RECT = { left: 100, top: 40 } as DOMRect;
 
-function setup(names: Record<string, string> = { 'machine-a': 'Fall Detection' }) {
+const SAMPLE_PORTAL: PortalNodeMetadata = {
+  isPortal: true,
+  domainId: 'healthservices',
+  domainLabel: 'Health Services',
+  domainColor: '#4caf50',
+  dispatchers: [{ id: 'disp-1', name: 'Health Dispatcher' }],
+  buses: [{ id: 'bus-1', name: 'Health Interconnect', psIn: '[10:13]', psOut: '[14:17]' }],
+  semanticLanes: [{ fromDomain: 'healthservices', toDomain: 'transportation' }],
+  acpPsRegion: 'PS[4210:4213]',
+  dispatcherCount: 1,
+};
+
+function setup(
+  names: Record<string, string> = { 'machine-a': 'Fall Detection' },
+  portals: Record<string, PortalNodeMetadata> = { [portalNodeId('healthservices')]: SAMPLE_PORTAL },
+) {
   const show = vi.fn();
+  const showPortal = vi.fn();
   const dismiss = vi.fn();
   const container = {
     current: { getBoundingClientRect: () => RECT } as unknown as HTMLElement,
   };
   const timerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
   const showTooltipRef = { current: show };
+  const showPortalTooltipRef = { current: showPortal };
 
   const hook = renderHook(() =>
     useGraph3DMachineHover({
@@ -48,10 +67,12 @@ function setup(names: Record<string, string> = { 'machine-a': 'Fall Detection' }
       timerRef,
       showTooltipRef,
       machineName: (id: string) => names[id],
+      portalMeta: (id: string) => portals[id],
+      showPortalTooltipRef,
       dismiss,
     }),
   );
-  return { hook, show, dismiss, timerRef };
+  return { hook, show, showPortal, dismiss, timerRef };
 }
 
 describe('useGraph3DMachineHover (#90)', () => {
@@ -137,5 +158,46 @@ describe('useGraph3DMachineHover (#90)', () => {
     vi.advanceTimersByTime(OPEN_MS * 4);
 
     expect(show).not.toHaveBeenCalled();
+  });
+
+  it('opens the portal tooltip for a known OpenClaw portal id in viewport coordinates (#488)', () => {
+    const { hook, show, showPortal } = setup();
+
+    hook.result.current(portalNodeId('healthservices'), 340, 220);
+    expect(showPortal).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(OPEN_MS);
+    expect(showPortal).toHaveBeenCalledWith(SAMPLE_PORTAL, 340, 220);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('uses container fallback coordinates for portal hover when pointer is unknown (#488)', () => {
+    const { hook, showPortal } = setup();
+
+    hook.result.current(portalNodeId('healthservices'));
+    vi.advanceTimersByTime(OPEN_MS);
+    expect(showPortal).toHaveBeenCalledWith(SAMPLE_PORTAL, 120, 110);
+  });
+
+  it('ignores an unknown portal id without dismissing current tooltips (#488)', () => {
+    const { hook, show, showPortal, dismiss } = setup();
+
+    hook.result.current(portalNodeId('agriculture'), 300, 200);
+    vi.advanceTimersByTime(OPEN_MS + CLOSE_MS);
+    expect(show).not.toHaveBeenCalled();
+    expect(showPortal).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending portal tooltip when crossing onto a machine sphere (#488)', () => {
+    const { hook, show, showPortal } = setup();
+
+    hook.result.current(portalNodeId('healthservices'), 300, 200);
+    vi.advanceTimersByTime(60);
+    hook.result.current('machine-a', 320, 210);
+    vi.advanceTimersByTime(OPEN_MS);
+
+    expect(showPortal).not.toHaveBeenCalled();
+    expect(show).toHaveBeenCalledWith('machine-a', 'Fall Detection', 320, 210);
   });
 });

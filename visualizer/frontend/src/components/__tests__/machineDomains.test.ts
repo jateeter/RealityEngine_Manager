@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   portalNodeId, isPortalNode, getNodeRole, OPENCLAW_NODE_ID,
-  classifyMachine,
+  classifyMachine, buildDomainPortals,
 } from '../machineDomains';
 
 describe('portalNodeId', () => {
@@ -84,5 +84,50 @@ describe('classifyMachine', () => {
       metadata: { domain: 'New Energy - Community Microgrid Cluster' },
     };
     expect(classifyMachine(m).domain).toBe('energy');
+  });
+});
+
+describe('buildDomainPortals (#488)', () => {
+  it('builds PortalNodeMetadata with dispatchers, buses, semantic lanes, and ACP PS region', () => {
+    const nodes = [
+      {
+        id: 'disp-1',
+        name: 'Health Services Care Coordination Agent Dispatcher',
+        metadata: { domain: 'Health Services - Care Coordination', tags: ['agent-dispatcher', 'health-services'] },
+        inputMapping: { offset: 100, length: 4 },
+        outputMapping: { offset: 104, length: 4 },
+      },
+      {
+        id: 'bus-1',
+        name: 'Health Services Interconnect',
+        metadata: { domain: 'Health Services - Care Coordination' },
+        inputMapping: { offset: 200, length: 8 },
+        outputMapping: { offset: 208, length: 4 },
+      },
+      {
+        id: 'trans-1',
+        name: 'Fleet Route Monitor',
+        metadata: { category: 'transportation' },
+        inputMapping: { offset: 300, length: 4 },
+        outputMapping: { offset: 304, length: 4 },
+      },
+    ];
+    const edges = [
+      { source: 'bus-1', target: 'trans-1' },
+      { source: 'trans-1', target: 'disp-1' }, // duplicate cross-domain pair should dedupe
+    ];
+
+    const portals = buildDomainPortals(nodes, edges);
+    expect(portals.size).toBe(1);
+    const meta = portals.get(portalNodeId('healthservices'));
+    expect(meta).toBeDefined();
+    expect(meta?.domainId).toBe('healthservices');
+    expect(meta?.dispatcherCount).toBe(1);
+    expect(meta?.dispatchers).toEqual([{ id: 'disp-1', name: 'Health Services Care Coordination Agent Dispatcher' }]);
+    expect(meta?.buses).toEqual([
+      { id: 'bus-1', name: 'Health Services Interconnect', psIn: '[200:207]', psOut: '[208:211]' },
+    ]);
+    expect(meta?.semanticLanes).toHaveLength(1);
+    expect(meta?.acpPsRegion).toBe('PS[4210:4213]');
   });
 });

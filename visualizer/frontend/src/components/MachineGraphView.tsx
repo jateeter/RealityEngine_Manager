@@ -12,7 +12,7 @@ import { filterGraph } from '../machineSelection';
 import {
   classifyMachine, DOMAINS, DOMAIN_ORDER, DomainId,
   getNodeRole, NodeRole, OPENCLAW_PS_REGION,
-  portalNodeId, isPortalNode, PortalNodeMetadata,
+  portalNodeId, isPortalNode, PortalNodeMetadata, buildDomainPortals,
   domainLabel as getDomainLabel,
 } from './machineDomains';
 import {
@@ -434,6 +434,7 @@ export const MachineGraphView: React.FC = () => {
 
   // ── Tooltip data fetch ─────────────────────────────────────────────────────
   const showTooltip = useCallback((id: string, name: string, x: number, y: number) => {
+    setPortalTooltip(null);
     setTooltip(prev => {
       if (prev?.pinned) return prev;
       return { machineId: id, name, x, y, pinned: false, data: null };
@@ -455,24 +456,44 @@ export const MachineGraphView: React.FC = () => {
 
   useEffect(() => { showTooltipRef.current = showTooltip; }, [showTooltip]);
 
-  // 3D hover → the same tooltip the 2D SVG handlers open (#90). This view owns
-  // the whole tooltip subsystem — the export cache, the TooltipMachineData
-  // build, the rendered <SequenceTooltip> — but all of it was reachable only
-  // from the 2D hover handlers, so toggling to 3D dropped the feature with no
-  // error anywhere. Graph3DView now requires this callback in machines mode.
-  // Identity changes with the corpus, which is harmless: Graph3DView keeps the
-  // callback in a ref it refreshes on every change.
+  const showPortalTooltip = useCallback((meta: PortalNodeMetadata, x: number, y: number) => {
+    setTooltip(prev => (prev?.pinned ? prev : null));
+    setPortalTooltip({
+      domainId: meta.domainId,
+      domainLabel: meta.domainLabel,
+      domainColor: meta.domainColor,
+      x,
+      y,
+      dispatchers: meta.dispatchers,
+      buses: meta.buses,
+      semanticLanes: meta.semanticLanes,
+      acpPsRegion: meta.acpPsRegion,
+    });
+  }, []);
+  const showPortalTooltipRef = useRef(showPortalTooltip);
+  useEffect(() => { showPortalTooltipRef.current = showPortalTooltip; }, [showPortalTooltip]);
+
+  const portalMetadataById = useMemo(
+    () => (graphData ? buildDomainPortals(graphData.nodes, graphData.edges) : new Map<string, PortalNodeMetadata>()),
+    [graphData],
+  );
+  const portalMeta = useCallback(
+    (id: string) => portalMetadataById.get(id),
+    [portalMetadataById],
+  );
+
+  // 3D hover → the same machine and portal tooltips the 2D SVG handlers open (#90, #488).
   const machineName = useCallback(
     (id: string) => graphData?.nodes.find(n => n.id === id)?.name,
     [graphData],
   );
-  const dismissTooltip = useCallback(
-    () => setTooltip(prev => (prev?.pinned ? prev : null)),
-    [],
-  );
+  const dismissTooltip = useCallback(() => {
+    setTooltip(prev => (prev?.pinned ? prev : null));
+    setPortalTooltip(null);
+  }, []);
   const handle3DMachineHover = useGraph3DMachineHover({
     containerRef, timerRef: tooltipTimerRef, showTooltipRef,
-    machineName, dismiss: dismissTooltip,
+    machineName, portalMeta, showPortalTooltipRef, dismiss: dismissTooltip,
   });
 
   // ── Shared domain-visibility filter ──────────────────────────────────────────
@@ -712,7 +733,8 @@ export const MachineGraphView: React.FC = () => {
 
     // ── Per-domain OpenClaw portal nodes ─────────────────────────────────────
     // One virtual portal per domain that has agent-dispatchers. Sits inside the
-    // domain hull and carries metadata for the portal tooltip panel.
+    // domain hull and carries the shared PortalNodeMetadata (#488).
+    const domainPortals = buildDomainPortals(simNodes, simEdges);
     const dispatchersByDomain = new Map<DomainId, typeof simNodes>();
     for (const n of simNodes) {
       if (n.role !== 'agent-dispatcher') continue;
@@ -724,41 +746,7 @@ export const MachineGraphView: React.FC = () => {
     for (const [domain, dispatchers] of dispatchersByDomain) {
       const portalId = portalNodeId(domain);
       const domDef   = DOMAINS[domain];
-
-      // Mechanical buses: interconnect machines in the same domain
-      const buses = simNodes.filter(n =>
-        n.role === 'interconnect' && (n.domain ?? 'general') === domain,
-      );
-
-      // Semantic lanes: unique cross-domain pairs involving this domain
-      const lanePairsSeen = new Set<string>();
-      const semanticLanes: Array<{ fromDomain: string; toDomain: string }> = [];
-      for (const e of simEdges) {
-        if (!e.isCrossDomain) continue;
-        const srcD = (typeof e.source === 'object' ? (e.source as any).domain : null) ?? 'general';
-        const tgtD = (typeof e.target === 'object' ? (e.target as any).domain : null) ?? 'general';
-        if (srcD !== domain && tgtD !== domain) continue;
-        const key = [srcD, tgtD].sort().join('|');
-        if (lanePairsSeen.has(key)) continue;
-        lanePairsSeen.add(key);
-        semanticLanes.push({ fromDomain: srcD, toDomain: tgtD });
-      }
-
-      const portalMeta: PortalNodeMetadata = {
-        isPortal: true,
-        domainId: domain,
-        domainLabel: domDef.label,
-        domainColor: domDef.color,
-        dispatchers: dispatchers.map(d => ({ id: d.id, name: d.name })),
-        buses: buses.map(b => ({
-          id: b.id, name: b.name,
-          psIn:  `[${b.inputMapping.offset}:${b.inputMapping.offset + b.inputMapping.length - 1}]`,
-          psOut: `[${b.outputMapping.offset}:${b.outputMapping.offset + b.outputMapping.length - 1}]`,
-        })),
-        semanticLanes,
-        acpPsRegion: `PS[${OPENCLAW_PS_REGION.offset}:${OPENCLAW_PS_REGION.offset + OPENCLAW_PS_REGION.length - 1}]`,
-        dispatcherCount: dispatchers.length,
-      };
+      const portalMeta = domainPortals.get(portalId)!;
 
       // Initial position: domain anchor, slightly pulled toward canvas center
       const ax = domDef.anchor.x * innerWidth;
@@ -769,7 +757,7 @@ export const MachineGraphView: React.FC = () => {
         {
           id:            portalId,
           name:          `OpenClaw Portal · ${domDef.label}`,
-          description:   `Domain ACP portal — ${dispatchers.length} dispatcher(s), ${buses.length} bus(es)`,
+          description:   `Domain ACP portal — ${dispatchers.length} dispatcher(s), ${portalMeta.buses.length} bus(es)`,
           inputMapping:  OPENCLAW_PS_REGION,
           outputMapping: OPENCLAW_PS_REGION,
           metadata:      portalMeta,
@@ -1996,7 +1984,8 @@ export const MachineGraphView: React.FC = () => {
           />
         )}
 
-        {!is3D && portalTooltip && (
+        {/* Not gated on `!is3D` (#488): 3D portal hover shares this panel with 2D. */}
+        {portalTooltip && (
           <FloatingTooltip
             anchor={{ x: portalTooltip.x, y: portalTooltip.y }}
             className="portal-tooltip"

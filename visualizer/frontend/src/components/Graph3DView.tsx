@@ -26,6 +26,7 @@ import {
   OPENCLAW_PS_REGION,
   portalNodeId,
   isPortalNode,
+  buildDomainPortals,
 } from './machineDomains';
 import { composeFilters } from './graphFilters';
 import { useTheme } from '../contexts/ThemeContext';
@@ -648,6 +649,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     const links: MachineEdge3D[] = data.edges.map(e => ({ ...e }));
 
     // ── Per-domain OpenClaw portal nodes (3D) ──────────────────────────────────
+    const domainPortals = buildDomainPortals(nodes, links);
     const dispatchersByDomain = new Map<DomainId, MachineNode3D[]>();
     for (const n of nodes) {
       if (n.role !== 'agent-dispatcher') continue;
@@ -659,6 +661,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     for (const [domain, domainDispatchers] of dispatchersByDomain) {
       const pid    = portalNodeId(domain);
       const anchor = domainAnchor3D(domain);
+      const portalMeta = domainPortals.get(pid);
       const portalNode: MachineNode3D = {
         id:            pid,
         name:          `OpenClaw Portal · ${DOMAINS[domain].label}`,
@@ -666,8 +669,15 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
         inputMapping:  OPENCLAW_PS_REGION,
         outputMapping: OPENCLAW_PS_REGION,
         metadata:      {
-          virtual: true, isPortal: true, domainId: domain,
-          domainColor: DOMAINS[domain].color, dispatcherCount: domainDispatchers.length,
+          virtual: true,
+          ...(portalMeta ?? {
+            isPortal: true, domainId: domain,
+            domainLabel: DOMAINS[domain].label, domainColor: DOMAINS[domain].color,
+            dispatchers: domainDispatchers.map(d => ({ id: d.id, name: d.name })),
+            buses: [], semanticLanes: [],
+            acpPsRegion: `PS[${OPENCLAW_PS_REGION.offset}:${OPENCLAW_PS_REGION.offset + OPENCLAW_PS_REGION.length - 1}]`,
+            dispatcherCount: domainDispatchers.length,
+          }),
         },
         domain,
         isExternal: false,
@@ -758,6 +768,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       .linkDirectionalParticles(0)
       .onNodeClick((node: any) => {
         const n = node as MachineNode3D;
+        if (isPortalNode(n.id)) return;
         loadMachine(n.id);
       })
       .d3AlphaDecay(0.02)

@@ -34,6 +34,8 @@
 
 import { useCallback, useEffect } from 'react';
 import type { RefObject } from 'react';
+import { isPortalNode } from '../components/machineDomains';
+import type { PortalNodeMetadata } from '../components/machineDomains';
 
 /** Open delay, ms — long enough that crossing a sphere does not open a panel. */
 const OPEN_MS = 160;
@@ -50,13 +52,18 @@ export interface Graph3DMachineHoverOptions {
   /** Shared debounce handle. Also cleared on unmount. */
   timerRef: RefObject<ReturnType<typeof setTimeout> | null>;
   /**
-   * Opens the tooltip. Held in a ref by every call site because the 3D view
-   * captures the callback once and the opener closes over changing state.
+   * Opens the machine sequence tooltip. Held in a ref by every call site
+   * because the 3D view captures the callback once and the opener closes over
+   * changing state.
    */
   showTooltipRef: RefObject<(id: string, name: string, x: number, y: number) => void>;
   /** Machine id → display name. Returning undefined suppresses the tooltip. */
   machineName: (machineId: string) => string | undefined;
-  /** Dismiss, unless the operator pinned the panel. */
+  /** Portal node id → portal tooltip metadata (#488). Optional for callers without portals. */
+  portalMeta?: (portalId: string) => PortalNodeMetadata | undefined;
+  /** Opens the portal tooltip (#488). Held in a ref like `showTooltipRef`. */
+  showPortalTooltipRef?: RefObject<(meta: PortalNodeMetadata, x: number, y: number) => void>;
+  /** Dismiss unpinned machine tooltip and any portal tooltip. */
   dismiss: () => void;
 }
 
@@ -69,7 +76,10 @@ export type Graph3DMachineHoverHandler = (
 export function useGraph3DMachineHover(
   opts: Graph3DMachineHoverOptions,
 ): Graph3DMachineHoverHandler {
-  const { containerRef, timerRef, showTooltipRef, machineName, dismiss } = opts;
+  const {
+    containerRef, timerRef, showTooltipRef, machineName,
+    portalMeta, showPortalTooltipRef, dismiss,
+  } = opts;
 
   // A pending timer outliving the component would fire into an unmounted tree.
   useEffect(() => () => {
@@ -84,25 +94,39 @@ export function useGraph3DMachineHover(
       return;
     }
 
+    const resolveAnchor = (): { x: number; y: number } => {
+      if (clientX !== undefined && clientY !== undefined) {
+        return { x: clientX, y: clientY };
+      }
+      const rect = containerRef.current?.getBoundingClientRect();
+      return {
+        x: (rect?.left ?? 0) + FALLBACK_X,
+        y: (rect?.top ?? 0) + FALLBACK_Y,
+      };
+    };
+
+    // Route synthetic OpenClaw portal nodes to the portal tooltip (#488)
+    // before looking up real corpus machines in `graphData.nodes`.
+    if (isPortalNode(machineId)) {
+      const meta = portalMeta?.(machineId);
+      if (!meta || !showPortalTooltipRef) return;
+      const { x, y } = resolveAnchor();
+      timerRef.current = setTimeout(() => {
+        showPortalTooltipRef.current(meta, x, y);
+      }, OPEN_MS);
+      return;
+    }
+
     const name = machineName(machineId);
     // An id the parent does not know about: leave whatever is showing alone
     // rather than opening a panel with no content behind it.
     if (name === undefined) return;
 
-    let x = clientX;
-    let y = clientY;
-    if (x === undefined || y === undefined) {
-      const rect = containerRef.current?.getBoundingClientRect();
-      x = (rect?.left ?? 0) + FALLBACK_X;
-      y = (rect?.top ?? 0) + FALLBACK_Y;
-    }
-
-    const anchorX = x;
-    const anchorY = y;
+    const { x, y } = resolveAnchor();
     timerRef.current = setTimeout(() => {
-      showTooltipRef.current(machineId, name, anchorX, anchorY);
+      showTooltipRef.current(machineId, name, x, y);
     }, OPEN_MS);
-  }, [containerRef, timerRef, showTooltipRef, machineName, dismiss]);
+  }, [containerRef, timerRef, showTooltipRef, machineName, portalMeta, showPortalTooltipRef, dismiss]);
 }
 
 export default useGraph3DMachineHover;

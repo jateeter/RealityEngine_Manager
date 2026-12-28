@@ -469,3 +469,103 @@ export interface PortalNodeMetadata {
   acpPsRegion: string;
   dispatcherCount: number;
 }
+
+export interface PortalSourceNode {
+  id: string;
+  name: string;
+  domain?: DomainId | string;
+  role?: NodeRole | string;
+  inputMapping?: { offset: number; length: number };
+  outputMapping?: { offset: number; length: number };
+  metadata?: Record<string, any>;
+}
+
+export interface PortalSourceEdge {
+  source: string | { id?: string; domain?: DomainId | string };
+  target: string | { id?: string; domain?: DomainId | string };
+  isCrossDomain?: boolean;
+}
+
+/**
+ * Builds the canonical per-domain OpenClaw portal metadata map (keyed by
+ * `portalNodeId(domain)`) shared by both 2D (`MachineGraphView`) and 3D
+ * (`Graph3DView`) views so portal tooltips never drift (#488).
+ */
+export function buildDomainPortals(
+  nodes: readonly PortalSourceNode[],
+  edges: readonly PortalSourceEdge[],
+): Map<string, PortalNodeMetadata> {
+  const domainById = new Map<string, DomainId>();
+  const resolvedNodes = nodes
+    .filter(n => !isPortalNode(n.id))
+    .map(n => {
+      const domain = (
+        n.domain && Object.prototype.hasOwnProperty.call(DOMAINS, n.domain)
+          ? n.domain
+          : classifyMachine(n).domain
+      ) as DomainId;
+      const role = (n.role ?? getNodeRole(n)) as NodeRole;
+      domainById.set(n.id, domain);
+      return { node: n, domain, role };
+    });
+
+  const dispatchersByDomain = new Map<DomainId, PortalSourceNode[]>();
+  const busesByDomain = new Map<DomainId, PortalSourceNode[]>();
+  for (const { node, domain, role } of resolvedNodes) {
+    if (role === 'agent-dispatcher') {
+      if (!dispatchersByDomain.has(domain)) dispatchersByDomain.set(domain, []);
+      dispatchersByDomain.get(domain)!.push(node);
+    } else if (role === 'interconnect') {
+      if (!busesByDomain.has(domain)) busesByDomain.set(domain, []);
+      busesByDomain.get(domain)!.push(node);
+    }
+  }
+
+  const acpPsRegion = `PS[${OPENCLAW_PS_REGION.offset}:${OPENCLAW_PS_REGION.offset + OPENCLAW_PS_REGION.length - 1}]`;
+  const result = new Map<string, PortalNodeMetadata>();
+
+  for (const [domain, dispatchers] of dispatchersByDomain) {
+    const domDef = DOMAINS[domain];
+    const buses = busesByDomain.get(domain) ?? [];
+
+    const lanePairsSeen = new Set<string>();
+    const semanticLanes: Array<{ fromDomain: string; toDomain: string }> = [];
+    for (const e of edges) {
+      const srcDom = typeof e.source === 'object'
+        ? ((e.source.domain as DomainId | undefined) ?? (e.source.id ? domainById.get(e.source.id) : undefined) ?? 'general')
+        : (domainById.get(e.source) ?? 'general');
+      const tgtDom = typeof e.target === 'object'
+        ? ((e.target.domain as DomainId | undefined) ?? (e.target.id ? domainById.get(e.target.id) : undefined) ?? 'general')
+        : (domainById.get(e.target) ?? 'general');
+      if (srcDom === tgtDom) continue;
+      if (srcDom !== domain && tgtDom !== domain) continue;
+      const key = [srcDom, tgtDom].sort().join('|');
+      if (lanePairsSeen.has(key)) continue;
+      lanePairsSeen.add(key);
+      semanticLanes.push({ fromDomain: srcDom, toDomain: tgtDom });
+    }
+
+    result.set(portalNodeId(domain), {
+      isPortal: true,
+      domainId: domain,
+      domainLabel: domDef.label,
+      domainColor: domDef.color,
+      dispatchers: dispatchers.map(d => ({ id: d.id, name: d.name })),
+      buses: buses.map(b => {
+        const inMap = b.inputMapping ?? { offset: 0, length: 0 };
+        const outMap = b.outputMapping ?? { offset: 0, length: 0 };
+        return {
+          id: b.id,
+          name: b.name,
+          psIn: `[${inMap.offset}:${inMap.offset + inMap.length - 1}]`,
+          psOut: `[${outMap.offset}:${outMap.offset + outMap.length - 1}]`,
+        };
+      }),
+      semanticLanes,
+      acpPsRegion,
+      dispatcherCount: dispatchers.length,
+    });
+  }
+
+  return result;
+}
