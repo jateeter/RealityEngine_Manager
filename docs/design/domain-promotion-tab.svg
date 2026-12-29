@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040" font-family="Inter, -apple-system, Helvetica, Arial, sans-serif">
+  <title>Manager — Domains tab (draft layout): domain approval, factory → corpus promotion and deployment observation</title>
+  <defs>
+    <style>
+      .bg1{fill:#040a14}.bg2{fill:#070e1c}.bg3{fill:#0c1828}.bg4{fill:#132237}
+      .bd{stroke:#0e2038;stroke-width:1}.bdb{stroke:#1a3352;stroke-width:1}
+      .t0{fill:#ddeeff}.t1{fill:#7a9ab8}.t2{fill:#3d5a72}
+      .cy{fill:#00c8ef}.gr{fill:#10d9a0}.am{fill:#f59e0b}.rd{fill:#f87171}.vi{fill:#9b6dff}.pk{fill:#f03e8a}
+      .h1{font-size:18px;font-weight:600}.h2{font-size:13px;font-weight:600;letter-spacing:.06em}
+      .b{font-size:12px}.s{font-size:11px}.xs{font-size:10px}.mono{font-family:Menlo, monospace}
+    </style>
+  </defs>
+
+  <!-- page -->
+  <rect class="bg1" width="1600" height="1040"/>
+
+  <!-- header -->
+  <rect class="bg2 bd" x="0" y="0" width="1600" height="56"/>
+  <g transform="translate(16,14)">
+    <rect class="bg3 bd" width="104" height="28" rx="5"/><text class="t1 b" x="14" y="18">⬡ Machines</text>
+    <rect class="bg3 bd" x="112" width="112" height="28" rx="5"/><text class="t1 b" x="126" y="18">◎ Perception</text>
+    <rect class="bg3 bd" x="232" width="96" height="28" rx="5"/><text class="t1 b" x="246" y="18">⌇ K-lines</text>
+    <rect fill="#0c2d5c" stroke="#00c8ef" x="336" width="104" height="28" rx="5"/><text class="t0 b" x="350" y="18">▣ Domains</text>
+  </g>
+  <text class="t0 h1" x="480" y="35">Domain approval &amp; deployment</text>
+  <g transform="translate(1060,16)">
+    <rect class="bg3 bd" width="250" height="24" rx="4"/>
+    <circle class="gr" cx="14" cy="12" r="4"/><text class="t1 s" x="26" y="16">Machines main 14b5a29 · fetched 2 min ago</text>
+    <rect class="bg3 bd" x="260" width="264" height="24" rx="4"/>
+    <circle class="am" cx="274" cy="12" r="4"/><text class="t1 s" x="286" y="16">Workflow lock held · threat-dynamics run</text>
+  </g>
+
+  <!-- ===== left: domain list ===== -->
+  <rect class="bg2 bd" x="16" y="72" width="320" height="952" rx="6"/>
+  <text class="t1 h2" x="32" y="98">DOMAINS · FACTORY → CORPUS</text>
+  <rect class="bg3 bd" x="32" y="110" width="288" height="28" rx="4"/><text class="t2 s" x="44" y="128">Filter domains…</text>
+
+  <!-- selected -->
+  <g transform="translate(32,150)">
+    <rect fill="#0c2d5c" stroke="#00c8ef" width="288" height="84" rx="5"/>
+    <text class="t0 b" x="12" y="22" font-weight="600">ai-governance-regime</text>
+    <text class="t1 s" x="12" y="40">v1.0.0 · 18 machines · status accepted</text>
+    <rect fill="#062d1a" stroke="#10d9a0" x="12" y="52" width="74" height="20" rx="10"/><text class="gr xs" x="22" y="66">APPROVED</text>
+    <rect fill="#2a1d05" stroke="#f59e0b" x="92" y="52" width="120" height="20" rx="10"/><text class="am xs" x="102" y="66">NOT YET DEPLOYED</text>
+  </g>
+  <g transform="translate(32,244)">
+    <rect class="bg3 bd" width="288" height="84" rx="5"/>
+    <text class="t0 b" x="12" y="22" font-weight="600">threat-dynamics</text>
+    <text class="t1 s" x="12" y="40">v1.0.0 · 11 machines · run c4fa53a9</text>
+    <rect fill="#0b1f33" stroke="#00c8ef" x="12" y="52" width="156" height="20" rx="10"/><text class="cy xs" x="22" y="66">PENDING GITHUB REVIEW</text>
+  </g>
+  <g transform="translate(32,338)">
+    <rect class="bg3 bd" width="288" height="84" rx="5"/>
+    <text class="t0 b" x="12" y="22" font-weight="600">ifrs-accounting</text>
+    <text class="t1 s" x="12" y="40">225 machines · status experimental</text>
+    <rect fill="#1d1236" stroke="#9b6dff" x="12" y="52" width="160" height="20" rx="10"/><text class="vi xs" x="22" y="66">DEPLOYED 1.4.0-test.1 · TEST</text>
+  </g>
+  <g transform="translate(32,432)">
+    <rect class="bg3 bd" width="288" height="60" rx="5"/>
+    <text class="t0 b" x="12" y="22">energyInfrastructure</text>
+    <rect class="bg4 bdb" x="12" y="32" width="96" height="18" rx="9"/><text class="t1 xs" x="22" y="45">FACTORY ONLY</text>
+  </g>
+  <g transform="translate(32,502)">
+    <rect class="bg3 bd" width="288" height="60" rx="5"/>
+    <text class="t0 b" x="12" y="22">health-personal</text>
+    <rect class="bg4 bdb" x="12" y="32" width="96" height="18" rx="9"/><text class="t1 xs" x="22" y="45">FACTORY ONLY</text>
+  </g>
+  <g transform="translate(32,572)">
+    <rect class="bg3 bd" width="288" height="60" rx="5"/>
+    <text class="t0 b" x="12" y="22">life-balance</text>
+    <rect class="bg4 bdb" x="12" y="32" width="96" height="18" rx="9"/><text class="t1 xs" x="22" y="45">FACTORY ONLY</text>
+  </g>
+
+  <text class="t1 h2" x="32" y="668">LEGEND</text>
+  <g class="s" transform="translate(32,680)">
+    <circle class="gr" cx="6" cy="6" r="5"/><text class="t1" x="18" y="10">passed / merged / verified</text>
+    <circle class="cy" cx="6" cy="28" r="5"/><text class="t1" x="18" y="32">in progress / awaiting a human</text>
+    <circle class="am" cx="6" cy="50" r="5"/><text class="t1" x="18" y="54">ready, not yet run</text>
+    <circle class="rd" cx="6" cy="72" r="5"/><text class="t1" x="18" y="76">failed / STOP (reason shown)</text>
+    <circle fill="none" stroke="#3d5a72" stroke-width="1.5" cx="6" cy="94" r="5"/><text class="t1" x="18" y="98">blocked by an earlier step</text>
+  </g>
+  <rect class="bg3 bd" x="32" y="800" width="288" height="208" rx="5"/>
+  <text class="t1 h2" x="44" y="824">BOUNDARY</text>
+  <text class="t1 s" x="44" y="846">Manager observes and runs dry runs.</text>
+  <text class="t1 s" x="44" y="864">GitHub review &amp; merge is the only</text>
+  <text class="t1 s" x="44" y="882">approval. Manager never approves,</text>
+  <text class="t1 s" x="44" y="900">merges, moves a tag or edits evidence.</text>
+  <text class="t1 s" x="44" y="926">Write steps call approve-domain.sh,</text>
+  <text class="t1 s" x="44" y="944">honour its checkout lock, and show</text>
+  <text class="t1 s" x="44" y="962">its STOP output verbatim.</text>
+  <text class="t2 xs" x="44" y="990">(open question 1 in the issue)</text>
+
+  <!-- ===== centre: pipeline ===== -->
+  <rect class="bg2 bd" x="352" y="72" width="1232" height="236" rx="6"/>
+  <text class="t1 h2" x="368" y="98">PIPELINE · ai-governance-regime v1.0.0</text>
+  <text class="t2 s" x="1270" y="98">source: approval ledger + state.json + GitHub</text>
+
+  <!-- phase bands -->
+  <text class="t2 xs" x="372" y="124">ADMISSION (MACHINE_CONCEPT §9)</text>
+  <line class="bdb" x1="372" y1="130" x2="1000" y2="130"/>
+  <text class="t2 xs" x="1024" y="124">DEPLOYMENT (factory → machines/domains)</text>
+  <line class="bdb" x1="1024" y1="130" x2="1564" y2="130"/>
+
+  <!-- steps: x, label, sub, state -->
+  <g class="s">
+    <!-- connector line -->
+    <line stroke="#1a3352" stroke-width="2" x1="400" y1="168" x2="1540" y2="168"/>
+    <line stroke="#10d9a0" stroke-width="2" x1="400" y1="168" x2="960" y2="168"/>
+
+    <g transform="translate(400,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-16" y="32">Plan</text><text class="t2 xs" x="-26" y="48">dry-run diff</text></g>
+    <g transform="translate(512,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-26" y="32">Prepare</text><text class="t2 xs" x="-30" y="48">all gates</text></g>
+    <g transform="translate(624,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-24" y="32">Submit</text><text class="t2 xs" x="-34" y="48">2 PRs + prerelease</text></g>
+    <g transform="translate(736,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-26" y="32">Review</text><text class="t2 xs" x="-36" y="48">independent, head</text></g>
+    <g transform="translate(848,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-22" y="32">Merge</text><text class="t2 xs" x="-38" y="48">CI first, Machines</text></g>
+    <g transform="translate(960,168)"><circle class="gr" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">✓</text>
+      <text class="t0" x="-26" y="32">Finalize</text><text class="t2 xs" x="-42" y="48">tag domain/…/v1.0.0</text></g>
+
+    <g transform="translate(1080,168)"><circle class="am" r="12"/><text fill="#040a14" x="-4" y="4" font-weight="700">3</text>
+      <text class="t0" x="-26" y="32">Package</text><text class="t2 xs" x="-40" y="48">freeze payload 1.0.0</text></g>
+    <g transform="translate(1200,168)"><circle fill="#040a14" stroke="#3d5a72" stroke-width="1.5" r="12"/>
+      <text class="t1" x="-22" y="32">Deploy</text><text class="t2 xs" x="-42" y="48">copy + receipt + ptr</text></g>
+    <g transform="translate(1320,168)"><circle fill="#040a14" stroke="#3d5a72" stroke-width="1.5" r="12"/>
+      <text class="t1" x="-26" y="32">Deploy PR</text><text class="t2 xs" x="-36" y="48">review &amp; merge</text></g>
+    <g transform="translate(1440,168)"><circle fill="#040a14" stroke="#3d5a72" stroke-width="1.5" r="12"/>
+      <text class="t1" x="-22" y="32">Publish</text><text class="t2 xs" x="-46" y="48">tag deployment/…</text></g>
+    <g transform="translate(1540,168)"><circle fill="#040a14" stroke="#3d5a72" stroke-width="1.5" r="12"/>
+      <text class="t1" x="-24" y="32">Verify</text><text class="t2 xs" x="-34" y="48">check-deploy</text></g>
+  </g>
+
+  <!-- next action strip -->
+  <rect class="bg3 bdb" x="368" y="236" width="1200" height="56" rx="5"/>
+  <text class="t1 s" x="384" y="258">NEXT</text>
+  <text class="t0 b" x="384" y="278">promote --domain ai-governance-regime --version 1.0.0 — package, attach approval.json from release, deploy, check</text>
+  <rect class="bg4 bdb" x="1300" y="248" width="120" height="32" rx="5"/><text class="t0 b" x="1326" y="269">Dry run</text>
+  <rect fill="#0c2d5c" stroke="#00c8ef" x="1432" y="248" width="120" height="32" rx="5"/><text class="cy b" x="1450" y="269">Promote…</text>
+
+  <!-- ===== row 2: config + preconditions ===== -->
+  <rect class="bg2 bd" x="352" y="324" width="400" height="384" rx="6"/>
+  <text class="t1 h2" x="368" y="350">CONFIGURATION</text>
+  <g class="s">
+    <text class="t1" x="368" y="380">Approval context</text>
+    <rect class="bg3 bdb" x="530" y="366" width="206" height="24" rx="4"/><text class="t0" x="542" y="382">PRODUCTION ▾</text>
+    <text class="t1" x="368" y="414">Domain version</text>
+    <rect class="bg3 bd" x="530" y="400" width="206" height="24" rx="4"/><text class="t0 mono" x="542" y="416">1.0.0</text>
+    <text class="t1" x="368" y="448">Deployment version</text>
+    <rect class="bg3 bd" x="530" y="434" width="206" height="24" rx="4"/><text class="t0 mono" x="542" y="450">1.0.0</text>
+    <text class="t1" x="368" y="482">Payload source</text>
+    <rect class="bg3 bd" x="530" y="468" width="206" height="24" rx="4"/><text class="t0 mono xs" x="542" y="484">machines/domains/&lt;domain&gt;</text>
+    <text class="t1" x="368" y="516">Regression profile</text>
+    <rect class="bg3 bd" x="530" y="502" width="206" height="24" rx="4"/><text class="t0 mono" x="542" y="518">release ▾</text>
+    <text class="t1" x="368" y="550">Scope runner</text>
+    <rect class="bg3 bd" x="530" y="536" width="206" height="24" rx="4"/><text class="t0 mono xs" x="542" y="552">domain-approval/run-scope.sh</text>
+    <text class="t1" x="368" y="584">Sign tags</text>
+    <rect class="gr" x="530" y="572" width="34" height="18" rx="9"/><circle fill="#040a14" cx="555" cy="581" r="7"/>
+    <text class="t1" x="368" y="616">Waiver file</text>
+    <rect class="bg3 bd" x="530" y="602" width="206" height="24" rx="4"/><text class="t2" x="542" y="618">— (TEST_ONLY only)</text>
+    <text class="t2 xs" x="368" y="652">Defaults read from domains/domain-manifest.json,</text>
+    <text class="t2 xs" x="368" y="668">factory-domain-paths.json and the approval ledger.</text>
+    <text class="t2 xs" x="368" y="684">Edits are per-run inputs, not a repo write.</text>
+  </g>
+
+  <rect class="bg2 bd" x="768" y="324" width="400" height="384" rx="6"/>
+  <text class="t1 h2" x="784" y="350">PRECONDITIONS · PROMOTE</text>
+  <g class="s">
+    <circle class="gr" cx="792" cy="378" r="5"/><text class="t0" x="806" y="382">domain-manifest status = accepted</text>
+    <circle class="gr" cx="792" cy="404" r="5"/><text class="t0" x="806" y="408">approval tag domain/…/v1.0.0 on approved merge</text>
+    <circle class="gr" cx="792" cy="430" r="5"/><text class="t0" x="806" y="434">approval.json state APPROVED_MERGED</text>
+    <circle class="gr" cx="792" cy="456" r="5"/><text class="t0" x="806" y="460">independent review at exact head (1 reviewer)</text>
+    <circle class="gr" cx="792" cy="482" r="5"/><text class="t0" x="806" y="486">18/18 machine hashes = approved revision</text>
+    <circle class="gr" cx="792" cy="508" r="5"/><text class="t0" x="806" y="512">no unapproved files in target directory</text>
+    <circle class="gr" cx="792" cy="534" r="5"/><text class="t0" x="806" y="538">corpus contract / counts validate</text>
+    <circle class="am" cx="792" cy="560" r="5"/><text class="t0" x="806" y="564">deployment version 1.0.0 unused</text>
+    <circle class="cy" cx="792" cy="586" r="5"/><text class="t0" x="806" y="590">checkout lock free — held by threat-dynamics</text>
+    <text class="t2 xs" x="784" y="626">Every row is a check approve-domain.sh already makes;</text>
+    <text class="t2 xs" x="784" y="642">the panel shows its result, it does not re-implement it.</text>
+    <rect class="bg3 bd" x="784" y="656" width="368" height="36" rx="4"/>
+    <text class="t1 xs mono" x="796" y="678">STOP lines appear here verbatim, red, with the step</text>
+  </g>
+
+  <!-- factory vs runtime -->
+  <rect class="bg2 bd" x="1184" y="324" width="400" height="384" rx="6"/>
+  <text class="t1 h2" x="1200" y="350">FACTORY STAYS · RUNTIME COPIES</text>
+  <rect class="bg3 bd" x="1200" y="364" width="176" height="300" rx="5"/>
+  <text class="vi s" x="1212" y="384" font-weight="600">machine_factory/…</text>
+  <text class="t2 xs" x="1212" y="400" font-size="9">ACTIVE_FOR_FUTURE_EXT…</text>
+  <g class="t1 xs">
+    <text x="1212" y="424">tools/</text><text x="1212" y="442">runbooks/</text><text x="1212" y="460">templates/</text>
+    <text x="1212" y="478">agent-candidates/</text><text x="1212" y="496">acceptance/</text><text x="1212" y="514">families/  intake/</text>
+    <text x="1212" y="532">SPECIFICATION.md</text><text x="1212" y="550">source-*.json</text>
+    <text x="1212" y="568">deployments/1.0.0/</text>
+    <text x="1224" y="586">  machines/ (frozen)</text><text x="1224" y="604">  payload-manifest.json</text><text x="1224" y="622">  approval-evidence.json</text>
+  </g>
+  <text class="t2 xs" x="1212" y="652">all extension assets retained</text>
+  <path d="M1380 590 L1404 590" stroke="#00c8ef" stroke-width="2"/><path d="M1400 584 L1408 590 L1400 596 Z" class="cy"/>
+  <text class="cy xs" x="1381" y="578">×18</text>
+  <rect class="bg3 bd" x="1412" y="364" width="156" height="300" rx="5"/>
+  <text class="cy s" x="1424" y="384" font-weight="600">machines/domains/…</text>
+  <text class="t2 xs" x="1424" y="400">runtime corpus only</text>
+  <g class="t1 xs mono">
+    <text x="1424" y="424">GOV01_….json ✓</text><text x="1424" y="442">GOV02_….json ✓</text><text x="1424" y="460">GOV03_….json ✓</text>
+    <text x="1424" y="478">…</text><text x="1424" y="496">GOV18_….json ✓</text>
+  </g>
+  <text class="cy s" x="1424" y="540" font-weight="600">domains/deployments/…</text>
+  <g class="t1 xs mono"><text x="1424" y="560">1.0.0.json (receipt)</text><text x="1424" y="578">current.json → 1.0.0</text></g>
+  <text class="t2 xs" x="1424" y="652">hash ✓ = factory payload</text>
+  <text class="t2 xs" x="1200" y="690">Nothing moves out of the factory; metadata never enters machines/.</text>
+
+  <!-- ===== row 3: runs / evidence / deployments ===== -->
+  <rect class="bg2 bd" x="352" y="724" width="816" height="300" rx="6"/>
+  <text class="t1 h2" x="368" y="750">RUNS &amp; EVIDENCE</text>
+  <g class="s">
+    <rect class="bg3" x="368" y="762" width="784" height="24"/>
+    <g class="t2 xs"><text x="380" y="778">RUN</text><text x="480" y="778">STATE</text><text x="680" y="778">GATES</text><text x="760" y="778">CI PR</text><text x="840" y="778">MACHINES PR</text><text x="950" y="778">EVIDENCE</text><text x="1060" y="778">CREATED</text></g>
+    <g transform="translate(0,800)">
+      <text class="t0 mono" x="380">bb4b7515</text><text class="gr" x="480">APPROVED_MERGED</text><text class="t1" x="680">all ✓</text><text class="cy" x="760">CI ✓</text><text class="cy" x="840">#573 ✓</text><text class="cy" x="950">tar.gz ↗</text><text class="t1" x="1060">12-16 21:14</text></g>
+    <line class="bd" x1="368" y1="812" x2="1152" y2="812"/>
+    <g transform="translate(0,834)">
+      <text class="t1 mono" x="380">849893c4</text><text class="t2" x="480">SUPERSEDED</text><text class="t1" x="680">all ✓</text><text class="t2" x="760">—</text><text class="t2" x="840">—</text><text class="cy" x="950">tar.gz ↗</text><text class="t1" x="1060">12-16 13:59</text></g>
+    <line class="bd" x1="368" y1="846" x2="1152" y2="846"/>
+    <text class="t1 h2" x="368" y="878">GATE LOG · bb4b7515</text>
+    <rect class="bg1 bd" x="368" y="890" width="784" height="120" rx="4"/>
+    <g class="mono xs">
+      <text class="gr" x="380" y="910">✓ preflight schema/name/organization/fold/interconnection</text>
+      <text class="gr" x="380" y="928">✓ scope run (5-of-5) · ISRE/OSRE trajectory</text>
+      <text class="gr" x="380" y="946">✓ CES recording · cesgen inventory refresh</text>
+      <text class="gr" x="380" y="964">✓ strict corpus · JSON schemas · contract tests · domain reasoning</text>
+      <text class="gr" x="380" y="982">✓ candidate recheck · source unchanged during gates</text>
+      <text class="t2" x="380" y="1000">click a gate → its log, exit code and sha256</text>
+    </g>
+  </g>
+
+  <rect class="bg2 bd" x="1184" y="724" width="400" height="300" rx="6"/>
+  <text class="t1 h2" x="1200" y="750">DEPLOYMENT HISTORY</text>
+  <g class="s">
+    <rect class="bg3 bd" x="1200" y="764" width="368" height="64" rx="5"/>
+    <text class="t2 xs" x="1212" y="784">ai-governance-regime</text>
+    <text class="t1" x="1212" y="804">no deployment yet · current.json absent</text>
+    <text class="t2 xs" x="1212" y="820">runtime files present from admission (18)</text>
+    <rect class="bg3 bd" x="1200" y="840" width="368" height="80" rx="5"/>
+    <text class="t2 xs" x="1212" y="860">ifrs-accounting (for comparison)</text>
+    <text class="t0 mono" x="1212" y="880">1.4.0-test.1</text><text class="vi xs" x="1320" y="880">TEST_ONLY · waiver</text>
+    <text class="t1 xs" x="1212" y="898">tag deployment/ifrs-accounting/v1.4.0-test.1</text>
+    <text class="gr xs" x="1212" y="914">check-deployment: VERIFIED · 225 machines</text>
+    <text class="t2 xs" x="1200" y="952">Rollback = a new deployment version.</text>
+    <text class="t2 xs" x="1200" y="970">Tags are never moved; history is never rewritten.</text>
+    <rect class="bg4 bdb" x="1200" y="984" width="170" height="28" rx="5"/><text class="t0 s" x="1214" y="1003">Re-verify (read-only)</text>
+  </g>
+
+  <text class="t2 xs" x="1270" y="1036">DRAFT LAYOUT · illustrative values · 2026-12-17</text>
+</svg>
