@@ -290,29 +290,41 @@ export const MachineGraphView: React.FC = () => {
     setA2ATooltip(null);
     setMcpTooltip(null);
     setCurrentStep(null);
+    setA2AStatus(null);
+    setIntegrationsStatus(null);
+    setPendingAsksCount(0);
   });
 
   // Fetch PE A2A status, PE integrations status, and pending ACS asks (#489).
+  // Tagged with activeEngineRef so late responses from a previous engine are
+  // dropped, and rejected fetches clear stale data rather than retaining it (#250).
   useEffect(() => {
     let cancelled = false;
     const loadInterconnects = async () => {
+      const engineAtStart = activeEngineRef.current;
       const [a2aRes, intRes, asksRes] = await Promise.allSettled([
         api.getPEA2AStatus(),
         api.getPEIntegrationsStatus(),
         api.getPEA2AAsks('pending'),
       ]);
-      if (cancelled) return;
+      if (cancelled || activeEngineRef.current !== engineAtStart) return;
       if (a2aRes.status === 'fulfilled') {
         const next = a2aRes.value;
         setA2AStatus(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      } else {
+        setA2AStatus(null);
       }
       if (intRes.status === 'fulfilled') {
         const next = intRes.value;
         setIntegrationsStatus(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      } else {
+        setIntegrationsStatus(null);
       }
       if (asksRes.status === 'fulfilled') {
         const count = Array.isArray(asksRes.value?.asks) ? asksRes.value.asks.length : 0;
         setPendingAsksCount(prev => (prev === count ? prev : count));
+      } else {
+        setPendingAsksCount(0);
       }
     };
     loadInterconnects();
@@ -324,7 +336,7 @@ export const MachineGraphView: React.FC = () => {
       clearInterval(t);
       window.removeEventListener('re:engine-switched', onSwitch);
     };
-  }, []);
+  }, [activeEngineRef]);
 
   const openClawEnabled = Boolean(
     integrationsStatus?.acp?.enabled || integrationsStatus?.openclaw?.enabled,
