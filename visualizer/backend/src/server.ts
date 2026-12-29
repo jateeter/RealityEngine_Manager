@@ -18,6 +18,7 @@ import { RateLimitRegistry, RATE_WINDOW_MS } from './rateLimit.js';
 import { parseStepFrame } from './reStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
+import { VerificationPolicyStore, mountAauthVerificationPolicy, policyFromEnv, verifiersFromEnv } from './aauth/verificationPolicy.js';
 import { mountLocalAiPanel } from './localai/http.js';
 import { acsAskOptionsFromEnv, acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
@@ -1186,6 +1187,17 @@ mountInstantiation(app, () => engineInstances, instantiationConfig());
 // Capture on and off, knobs, histograms, archive and schedules, across every
 // registered instance. The registry's own fields (role included) pass through.
 mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.js').Instance[]);
+
+// Settings › AAuth verification (RealityEngine_CI docs/AAUTH_PROFILE.md § 5.5):
+// the runtime verification policy, pushed to every suite verifier. A boot value
+// out of bounds refuses startup rather than running on a policy nobody chose.
+{
+  const boot = policyFromEnv();
+  if ('error' in boot) throw new Error(boot.error);
+  const verifiers = verifiersFromEnv();
+  mountAauthVerificationPolicy(app, new VerificationPolicyStore(boot, () => verifiers));
+  console.log(`AAuth verification policy: window ${boot.signatureWindowSeconds}s, nonce ${boot.requireNonce ? 'required' : 'optional'}, alg ${boot.requireAlg ? 'required' : 'optional'}; verifiers ${verifiers.map((v) => v.name).join(', ') || 'none configured'}`);
+}
 
 // ── localAI panel (RealityEngine_Manager#298) ─────────────────────────────────
 // localAI's RAG collections, its agent graph and the OpenClaw gateway's agents,

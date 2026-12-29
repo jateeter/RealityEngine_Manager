@@ -7,6 +7,7 @@ import { THEMES } from '../styles/themes/index';
 import type { ThemeId } from '../styles/themes/index';
 import './SettingsModal.css';
 import { AgenticWorkflowSection } from './AgenticWorkflowSection';
+import { AauthVerificationSection } from './AauthVerificationSection';
 import { EngineInstancesSection } from './EngineInstancesSection';
 import { MachineSelectSection } from './MachineSelectSection';
 
@@ -320,6 +321,7 @@ export function SettingsModal({ open, onClose, triggerRef }: Props) {
           {/* ── Engine instances and Machines (#390) ───────────────── */}
           <EngineInstancesSection open={open} />
           <AgenticWorkflowSection open={open} />
+          <AauthVerificationSection open={open} />
           <MachineSelectSection open={open} />
 
         </div>

@@ -454,3 +454,23 @@ export interface PEBootstrapResult {
   };
   vectorSize?: number;
 }
+
+/** Settings › AAuth verification (RealityEngine_CI AAUTH_PROFILE § 5.5). */
+export interface AauthVerificationPolicy {
+  signatureWindowSeconds: number;
+  requireNonce: boolean;
+  requireAlg: boolean;
+}
+export interface AauthVerifierState {
+  name: string;
+  url: string;
+  state: 'applied' | 'stale';
+  reported?: AauthVerificationPolicy;
+  error?: string;
+  checkedAt: string;
+}
+export interface AauthPolicyStatus {
+  policy: AauthVerificationPolicy;
+  bounds: { min: number; max: number };
+  verifiers: AauthVerifierState[];
+}
