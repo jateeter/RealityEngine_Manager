@@ -13,6 +13,8 @@ import {
   PEA2AResolveAskResponse,
   EngineRegistry,
   FrameStarterStatus,
+  AauthPolicyStatus,
+  AauthVerificationPolicy,
   PEFullState,
   PEPushResult,
   PEMatchAlgorithm,
@@ -129,6 +131,15 @@ export const api = {
       ...(reason ? { reason } : {}),
     });
     return response.data;
+  },
+
+  // Settings › AAuth verification (RealityEngine_CI AAUTH_PROFILE § 5.5).
+  async getAauthPolicy(): Promise<AauthPolicyStatus> {
+    return (await http.get('/api/aauth/verification-policy')).data;
+  },
+
+  async setAauthPolicy(policy: AauthVerificationPolicy): Promise<AauthPolicyStatus> {
+    return (await http.put('/api/aauth/verification-policy', policy)).data;
   },
 
   // ── Multi-engine registry ─────────────────────────────────────────────────
