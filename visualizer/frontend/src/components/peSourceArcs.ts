@@ -17,6 +17,8 @@ export const PE_SOURCE_COLORS: Record<string, string> = {
   mqtt:      '#22c55e',
   openclaw:  '#ff6b35',
   acp:       '#ff6b35',
+  a2a:       '#14b8a6',
+  mcp:       '#eab308',
   ollama:    '#a78bfa',
   openai:    '#10a37f',
   healthkit: '#f472b6',

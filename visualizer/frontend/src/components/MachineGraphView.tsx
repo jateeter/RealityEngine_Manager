@@ -9,10 +9,15 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as d3 from 'd3';
 import { useVisualizerStore, currentMachineSelection } from '../store';
 import { filterGraph } from '../machineSelection';
+import { api } from '../api';
+import type { PEA2AStatus, PEIntegrationsStatus } from '../types';
 import {
   classifyMachine, DOMAINS, DOMAIN_ORDER, DomainId,
   getNodeRole, NodeRole, OPENCLAW_PS_REGION,
   portalNodeId, isPortalNode, PortalNodeMetadata, buildDomainPortals,
+  isA2AAgentNode, MCP_GATEWAY_NODE_ID, isMcpGatewayNode,
+  isExternalInterconnectNode, portalDisplayLabel, buildExternalInterconnects,
+  type A2AAgentNodeMetadata, type McpGatewayNodeMetadata, type PortalTransportLabel,
   domainLabel as getDomainLabel,
 } from './machineDomains';
 import {
@@ -40,7 +45,7 @@ interface MachineNode {
   metadata: Record<string, any>;
   // Domain classification — drives cluster hulls and per-node color accents.
   domain?: DomainId;
-  role?: NodeRole | 'openclaw-virtual' | 'pe-source';
+  role?: NodeRole | 'openclaw-virtual' | 'a2a-agent' | 'mcp-gateway' | 'pe-source';
 }
 
 interface MachineEdge {
@@ -50,6 +55,8 @@ interface MachineEdge {
   targetRegion: { offset: number; length: number };
   overlap: boolean;
   isAcpEdge?: boolean;
+  isA2AEdge?: boolean;
+  isMcpEdge?: boolean;
   isBusEdge?: boolean;
   isCrossDomain?: boolean;
   isPeSourceEdge?: boolean;
@@ -66,6 +73,7 @@ interface MachineGraphData {
 }
 
 interface PortalTooltipState {
+  transportLabel: PortalTransportLabel;
   domainId: DomainId;
   domainLabel: string;
   domainColor: string;
@@ -74,6 +82,18 @@ interface PortalTooltipState {
   buses: Array<{ id: string; name: string; psIn: string; psOut: string }>;
   semanticLanes: Array<{ fromDomain: string; toDomain: string }>;
   acpPsRegion: string;
+}
+
+interface A2ATooltipState {
+  meta: A2AAgentNodeMetadata;
+  x: number;
+  y: number;
+}
+
+interface McpTooltipState {
+  meta: McpGatewayNodeMetadata;
+  x: number;
+  y: number;
 }
 
 interface SimulationStep {
@@ -130,11 +150,24 @@ const BUS_STROKE_DEFAULT        = '#60b4f8';
 const OPENCLAW_STROKE_DEFAULT   = '#ff6b35';
 const OPENCLAW_FILL_DEFAULT     = 'rgba(255,107,53,0.12)';
 const ACP_EDGE_COLOR_DEFAULT    = '#ff6b35';
+const A2A_NODE_COLOR_DEFAULT    = '#14b8a6';
+const A2A_FILL_COLOR_DEFAULT    = 'rgba(20,184,166,0.14)';
+const A2A_EDGE_COLOR_DEFAULT    = '#14b8a6';
+const MCP_NODE_COLOR_DEFAULT    = '#eab308';
+const MCP_FILL_COLOR_DEFAULT    = 'rgba(234,179,8,0.14)';
+const MCP_EDGE_COLOR_DEFAULT    = '#eab308';
 const BUS_EDGE_COLOR_DEFAULT    = '#60b4f8';
 
 function hexagonPoints(r: number): string {
   return Array.from({ length: 6 }, (_, i) => {
     const a = (i * 60 - 30) * Math.PI / 180;
+    return `${r * Math.cos(a)},${r * Math.sin(a)}`;
+  }).join(' ');
+}
+
+function octagonPoints(r: number): string {
+  return Array.from({ length: 8 }, (_, i) => {
+    const a = (i * 45 + 22.5) * Math.PI / 180;
     return `${r * Math.cos(a)},${r * Math.sin(a)}`;
   }).join(' ');
 }
@@ -202,6 +235,8 @@ export const MachineGraphView: React.FC = () => {
     edgeIdle:        string; busStroke:       string;
     openclawStroke:  string; openclawFill:    string;
     acpEdge:         string; busEdge:         string;
+    a2aNode:         string; a2aFill:         string; a2aEdge: string;
+    mcpNode:         string; mcpFill:         string; mcpEdge: string;
   }
   const colorsRef = useRef<GraphColors>({
     cardFiredFill:   CARD_FIRED_FILL_DEFAULT,
@@ -212,6 +247,12 @@ export const MachineGraphView: React.FC = () => {
     openclawFill:    OPENCLAW_FILL_DEFAULT,
     acpEdge:         ACP_EDGE_COLOR_DEFAULT,
     busEdge:         BUS_EDGE_COLOR_DEFAULT,
+    a2aNode:         A2A_NODE_COLOR_DEFAULT,
+    a2aFill:         A2A_FILL_COLOR_DEFAULT,
+    a2aEdge:         A2A_EDGE_COLOR_DEFAULT,
+    mcpNode:         MCP_NODE_COLOR_DEFAULT,
+    mcpFill:         MCP_FILL_COLOR_DEFAULT,
+    mcpEdge:         MCP_EDGE_COLOR_DEFAULT,
   });
 
   const svgRef       = useRef<SVGSVGElement>(null);
@@ -229,19 +270,77 @@ export const MachineGraphView: React.FC = () => {
 
   const [tooltip,     setTooltip]     = useState<TooltipState | null>(null);
   const [portalTooltip, setPortalTooltip] = useState<PortalTooltipState | null>(null);
+  const [a2aTooltip, setA2ATooltip] = useState<A2ATooltipState | null>(null);
+  const [mcpTooltip, setMcpTooltip] = useState<McpTooltipState | null>(null);
   const tooltipCacheRef = useRef<Map<string, TooltipMachineData>>(new Map());
   const tooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showTooltipRef  = useRef<(id: string, name: string, x: number, y: number) => void>(() => {});
 
   const [graphData,   setGraphData]   = useState<MachineGraphData | null>(null);
   const [currentStep, setCurrentStep] = useState<SimulationStep | null>(null);
+  const [a2aStatus, setA2AStatus] = useState<PEA2AStatus | null>(null);
+  const [integrationsStatus, setIntegrationsStatus] = useState<PEIntegrationsStatus | null>(null);
+  const [pendingAsksCount, setPendingAsksCount] = useState(0);
 
   // Nothing collected from the previous engine survives a switch (#250).
   const activeEngineRef = useOnEngineSwitch(() => {
     tooltipCacheRef.current.clear();
     setTooltip(null);
+    setPortalTooltip(null);
+    setA2ATooltip(null);
+    setMcpTooltip(null);
     setCurrentStep(null);
+    setA2AStatus(null);
+    setIntegrationsStatus(null);
+    setPendingAsksCount(0);
   });
+
+  // Fetch PE A2A status, PE integrations status, and pending ACS asks (#489).
+  // Tagged with activeEngineRef so late responses from a previous engine are
+  // dropped, and rejected fetches clear stale data rather than retaining it (#250).
+  useEffect(() => {
+    let cancelled = false;
+    const loadInterconnects = async () => {
+      const engineAtStart = activeEngineRef.current;
+      const [a2aRes, intRes, asksRes] = await Promise.allSettled([
+        api.getPEA2AStatus(),
+        api.getPEIntegrationsStatus(),
+        api.getPEA2AAsks('pending'),
+      ]);
+      if (cancelled || activeEngineRef.current !== engineAtStart) return;
+      if (a2aRes.status === 'fulfilled') {
+        const next = a2aRes.value;
+        setA2AStatus(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      } else {
+        setA2AStatus(null);
+      }
+      if (intRes.status === 'fulfilled') {
+        const next = intRes.value;
+        setIntegrationsStatus(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      } else {
+        setIntegrationsStatus(null);
+      }
+      if (asksRes.status === 'fulfilled') {
+        const count = Array.isArray(asksRes.value?.asks) ? asksRes.value.asks.length : 0;
+        setPendingAsksCount(prev => (prev === count ? prev : count));
+      } else {
+        setPendingAsksCount(0);
+      }
+    };
+    loadInterconnects();
+    const t = setInterval(loadInterconnects, 20_000);
+    const onSwitch = () => { loadInterconnects(); };
+    window.addEventListener('re:engine-switched', onSwitch);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      window.removeEventListener('re:engine-switched', onSwitch);
+    };
+  }, [activeEngineRef]);
+
+  const openClawEnabled = Boolean(
+    integrationsStatus?.acp?.enabled || integrationsStatus?.openclaw?.enabled,
+  );
 
   // PE sources — feed-forward provenance arcs (Manager#27).
   const [peSources, setPeSources] = useState<Array<{
@@ -435,6 +534,8 @@ export const MachineGraphView: React.FC = () => {
   // ── Tooltip data fetch ─────────────────────────────────────────────────────
   const showTooltip = useCallback((id: string, name: string, x: number, y: number) => {
     setPortalTooltip(null);
+    setA2ATooltip(null);
+    setMcpTooltip(null);
     setTooltip(prev => {
       if (prev?.pinned) return prev;
       return { machineId: id, name, x, y, pinned: false, data: null };
@@ -458,7 +559,10 @@ export const MachineGraphView: React.FC = () => {
 
   const showPortalTooltip = useCallback((meta: PortalNodeMetadata, x: number, y: number) => {
     setTooltip(prev => (prev?.pinned ? prev : null));
+    setA2ATooltip(null);
+    setMcpTooltip(null);
     setPortalTooltip({
+      transportLabel: meta.transportLabel,
       domainId: meta.domainId,
       domainLabel: meta.domainLabel,
       domainColor: meta.domainColor,
@@ -473,16 +577,71 @@ export const MachineGraphView: React.FC = () => {
   const showPortalTooltipRef = useRef(showPortalTooltip);
   useEffect(() => { showPortalTooltipRef.current = showPortalTooltip; }, [showPortalTooltip]);
 
+  const showA2ATooltip = useCallback((meta: A2AAgentNodeMetadata, x: number, y: number) => {
+    setTooltip(prev => (prev?.pinned ? prev : null));
+    setPortalTooltip(null);
+    setMcpTooltip(null);
+    setA2ATooltip({ meta, x, y });
+  }, []);
+  const showA2ATooltipRef = useRef(showA2ATooltip);
+  useEffect(() => { showA2ATooltipRef.current = showA2ATooltip; }, [showA2ATooltip]);
+
+  const showMcpTooltip = useCallback((meta: McpGatewayNodeMetadata, x: number, y: number) => {
+    setTooltip(prev => (prev?.pinned ? prev : null));
+    setPortalTooltip(null);
+    setA2ATooltip(null);
+    setMcpTooltip({ meta, x, y });
+  }, []);
+  const showMcpTooltipRef = useRef(showMcpTooltip);
+  useEffect(() => { showMcpTooltipRef.current = showMcpTooltip; }, [showMcpTooltip]);
+
   const portalMetadataById = useMemo(
-    () => (graphData ? buildDomainPortals(graphData.nodes, graphData.edges) : new Map<string, PortalNodeMetadata>()),
-    [graphData],
+    () => (graphData
+      ? buildDomainPortals(graphData.nodes, graphData.edges, { openClawEnabled })
+      : new Map<string, PortalNodeMetadata>()),
+    [graphData, openClawEnabled],
   );
+  const portalMetadataByIdRef = useRef(portalMetadataById);
+  useEffect(() => { portalMetadataByIdRef.current = portalMetadataById; }, [portalMetadataById]);
   const portalMeta = useCallback(
     (id: string) => portalMetadataById.get(id),
     [portalMetadataById],
   );
 
-  // 3D hover → the same machine and portal tooltips the 2D SVG handlers open (#90, #488).
+  const externalInterconnects = useMemo(() => {
+    if (!graphData) {
+      return { a2aAgents: new Map<string, A2AAgentNodeMetadata>(), mcpGateway: null, edges: [] };
+    }
+    const portalDomains = Array.from(portalMetadataById.values()).map(p => p.domainId);
+    return buildExternalInterconnects(graphData.nodes, {
+      a2aStatus,
+      integrationsStatus,
+      pendingAsksCount,
+      openClawEnabled,
+      portalDomains,
+    });
+  }, [graphData, portalMetadataById, a2aStatus, integrationsStatus, pendingAsksCount, openClawEnabled]);
+
+  const externalInterconnectsRef = useRef(externalInterconnects);
+  useEffect(() => { externalInterconnectsRef.current = externalInterconnects; }, [externalInterconnects]);
+
+  // Structural key so telemetry-only ticks do not restart the D3 simulation.
+  const externalTopologyKey = useMemo(() => {
+    const agents = Array.from(externalInterconnects.a2aAgents.keys()).sort().join(',');
+    const mcp = externalInterconnects.mcpGateway ? 'mcp:1' : 'mcp:0';
+    return `${openClawEnabled ? 'oc:1' : 'oc:0'}|${agents}|${mcp}`;
+  }, [externalInterconnects, openClawEnabled]);
+
+  const a2aMeta = useCallback(
+    (id: string) => externalInterconnects.a2aAgents.get(id),
+    [externalInterconnects],
+  );
+  const mcpMeta = useCallback(
+    (id: string) => (isMcpGatewayNode(id) ? (externalInterconnects.mcpGateway ?? undefined) : undefined),
+    [externalInterconnects],
+  );
+
+  // 3D hover → the same machine, portal, A2A, and MCP tooltips the 2D SVG handlers open (#90, #488, #489).
   const machineName = useCallback(
     (id: string) => graphData?.nodes.find(n => n.id === id)?.name,
     [graphData],
@@ -490,10 +649,16 @@ export const MachineGraphView: React.FC = () => {
   const dismissTooltip = useCallback(() => {
     setTooltip(prev => (prev?.pinned ? prev : null));
     setPortalTooltip(null);
+    setA2ATooltip(null);
+    setMcpTooltip(null);
   }, []);
   const handle3DMachineHover = useGraph3DMachineHover({
     containerRef, timerRef: tooltipTimerRef, showTooltipRef,
-    machineName, portalMeta, showPortalTooltipRef, dismiss: dismissTooltip,
+    machineName,
+    portalMeta, showPortalTooltipRef,
+    a2aMeta, showA2ATooltipRef,
+    mcpMeta, showMcpTooltipRef,
+    dismiss: dismissTooltip,
   });
 
   // ── Shared domain-visibility filter ──────────────────────────────────────────
@@ -506,21 +671,30 @@ export const MachineGraphView: React.FC = () => {
     const selected = new Set(domains);
     const allSelected = domains.length === DOMAIN_ORDER.length;
 
+    const isNodeDomainVisible = (d: MachineNode): boolean => {
+      if (allSelected) return true;
+      if (isA2AAgentNode(d.id) || isMcpGatewayNode(d.id) || d.role === 'pe-source') {
+        return selected.size > 0;
+      }
+      return selected.has(d.domain ?? 'general');
+    };
+
     if (nodeSelRef.current) {
       nodeSelRef.current
         .style('opacity', (d: MachineNode) =>
-          allSelected || selected.has(d.domain ?? 'general')
-            ? 1 : 0.04)
+          isNodeDomainVisible(d) ? 1 : 0.04)
         .style('pointer-events', (d: MachineNode) =>
-          allSelected || selected.has(d.domain ?? 'general')
-            ? 'all' : 'none');
+          isNodeDomainVisible(d) ? 'all' : 'none');
     }
+
+    const isEndpointVisible = (ep: any): boolean => {
+      if (!ep || typeof ep !== 'object') return true;
+      return isNodeDomainVisible(ep as MachineNode);
+    };
 
     const isLinkVisible = (d: any): boolean => {
       if (allSelected) return true;
-      const srcDom = (typeof d.source === 'object' ? d.source.domain : null) ?? 'general';
-      const tgtDom = (typeof d.target === 'object' ? d.target.domain : null) ?? 'general';
-      return selected.has(srcDom) && selected.has(tgtDom);
+      return isEndpointVisible(d.source) && isEndpointVisible(d.target);
     };
 
     if (linkSelRef.current) {
@@ -603,6 +777,12 @@ export const MachineGraphView: React.FC = () => {
       openclawFill:    themeTokens.openclaw.fill,
       acpEdge:         themeTokens.openclaw.edge,
       busEdge:         themeTokens.bus.interconnectStroke,
+      a2aNode:         themeTokens.a2a.node,
+      a2aFill:         themeTokens.a2a.fill,
+      a2aEdge:         themeTokens.a2a.edge,
+      mcpNode:         themeTokens.mcp.node,
+      mcpFill:         themeTokens.mcp.fill,
+      mcpEdge:         themeTokens.mcp.edge,
     };
 
     if (!svgRef.current || !graphData || graphData.nodes.length === 0) return;
@@ -631,6 +811,8 @@ export const MachineGraphView: React.FC = () => {
       { id: 'mgv-arrow',        fill: colorsRef.current.edgeIdle,     mw: compact ? 6 : 10 },
       { id: 'mgv-arrow-active', fill: themeTokens.edge.active,       mw: compact ? 5 :  7 },
       { id: 'mgv-arrow-acp',    fill: colorsRef.current.acpEdge,     mw: compact ? 5 :  7 },
+      { id: 'mgv-arrow-a2a',    fill: colorsRef.current.a2aEdge,     mw: compact ? 5 :  7 },
+      { id: 'mgv-arrow-mcp',    fill: colorsRef.current.mcpEdge,     mw: compact ? 5 :  7 },
       { id: 'mgv-arrow-bus',    fill: colorsRef.current.busEdge,     mw: compact ? 5 :  7 },
       { id: 'mgv-arrow-pe',     fill: '#94a3b8',                     mw: compact ? 5 :  7 },
     ] as const).forEach(({ id, fill, mw }) => {
@@ -731,10 +913,10 @@ export const MachineGraphView: React.FC = () => {
     simNodesRef.current = simNodes;
     simEdgesRef.current = simEdges;
 
-    // ── Per-domain OpenClaw portal nodes ─────────────────────────────────────
+    // ── Per-domain agent portal nodes ────────────────────────────────────────
     // One virtual portal per domain that has agent-dispatchers. Sits inside the
-    // domain hull and carries the shared PortalNodeMetadata (#488).
-    const domainPortals = buildDomainPortals(simNodes, simEdges);
+    // domain hull and carries the shared PortalNodeMetadata (#488, #489).
+    const domainPortals = buildDomainPortals(simNodes, simEdges, { openClawEnabled });
     const dispatchersByDomain = new Map<DomainId, typeof simNodes>();
     for (const n of simNodes) {
       if (n.role !== 'agent-dispatcher') continue;
@@ -746,7 +928,8 @@ export const MachineGraphView: React.FC = () => {
     for (const [domain, dispatchers] of dispatchersByDomain) {
       const portalId = portalNodeId(domain);
       const domDef   = DOMAINS[domain];
-      const portalMeta = domainPortals.get(portalId)!;
+      const portalMeta = domainPortals.get(portalId);
+      if (!portalMeta) continue;
 
       // Initial position: domain anchor, slightly pulled toward canvas center
       const ax = domDef.anchor.x * innerWidth;
@@ -756,8 +939,8 @@ export const MachineGraphView: React.FC = () => {
         {} as MachineNode & d3.SimulationNodeDatum,
         {
           id:            portalId,
-          name:          `OpenClaw Portal · ${domDef.label}`,
-          description:   `Domain ACP portal — ${dispatchers.length} dispatcher(s), ${portalMeta.buses.length} bus(es)`,
+          name:          `${portalMeta.transportLabel} · ${domDef.label}`,
+          description:   `${portalMeta.transportLabel} — ${dispatchers.length} dispatcher(s), ${portalMeta.buses.length} bus(es)`,
           inputMapping:  OPENCLAW_PS_REGION,
           outputMapping: OPENCLAW_PS_REGION,
           metadata:      portalMeta,
@@ -776,11 +959,79 @@ export const MachineGraphView: React.FC = () => {
           sourceRegion:  d.outputMapping,
           targetRegion:  OPENCLAW_PS_REGION,
           overlap:       false,
-          isAcpEdge:     true,
+          isAcpEdge:     openClawEnabled,
+          isA2AEdge:     !openClawEnabled,
           isBusEdge:     false,
           isCrossDomain: false,
         } as SimEdge);
       }
+    }
+
+    // ── A2A agent & MCP gateway nodes (#489) ─────────────────────────────────
+    const ext = externalInterconnectsRef.current;
+    const a2aEntries = Array.from(ext.a2aAgents.entries());
+    a2aEntries.forEach(([nodeId, meta], idx) => {
+      const saved = savedLayout[nodeId];
+      const prev = previous.get(nodeId);
+      const yFrac = (idx + 1) / (a2aEntries.length + 1);
+      const a2aNode = Object.assign(
+        {} as MachineNode & d3.SimulationNodeDatum,
+        {
+          id:            nodeId,
+          name:          `A2A · ${meta.agentName}`,
+          description:   `A2A Agent (${meta.participation})`,
+          inputMapping:  { offset: 0, length: 0 },
+          outputMapping: { offset: 0, length: 0 },
+          metadata:      meta,
+          role:          'a2a-agent' as const,
+          x:  saved?.fx ?? prev?.x ?? (innerWidth * 0.96),
+          y:  saved?.fy ?? prev?.y ?? (innerHeight * (0.18 + yFrac * 0.56)),
+          fx: saved?.fx ?? null,
+          fy: saved?.fy ?? null,
+        },
+      );
+      simNodes.push(a2aNode);
+      nodeById.set(nodeId, a2aNode);
+    });
+
+    if (ext.mcpGateway) {
+      const saved = savedLayout[MCP_GATEWAY_NODE_ID];
+      const prev = previous.get(MCP_GATEWAY_NODE_ID);
+      const mcpNode = Object.assign(
+        {} as MachineNode & d3.SimulationNodeDatum,
+        {
+          id:            MCP_GATEWAY_NODE_ID,
+          name:          ext.mcpGateway.label,
+          description:   `${ext.mcpGateway.transport} (${ext.mcpGateway.mcpCallsTotal} calls)`,
+          inputMapping:  { offset: 0, length: 0 },
+          outputMapping: { offset: 0, length: 0 },
+          metadata:      ext.mcpGateway,
+          role:          'mcp-gateway' as const,
+          x:  saved?.fx ?? prev?.x ?? (innerWidth * 1.06),
+          y:  saved?.fy ?? prev?.y ?? (innerHeight * 0.50),
+          fx: saved?.fx ?? null,
+          fy: saved?.fy ?? null,
+        },
+      );
+      simNodes.push(mcpNode);
+      nodeById.set(MCP_GATEWAY_NODE_ID, mcpNode);
+    }
+
+    for (const edge of ext.edges) {
+      const src = nodeById.get(edge.source);
+      const tgt = nodeById.get(edge.target);
+      if (!src || !tgt) continue;
+      simEdges.push({
+        source:        src as any,
+        target:        tgt as any,
+        sourceRegion:  src.outputMapping,
+        targetRegion:  tgt.inputMapping,
+        overlap:       false,
+        isA2AEdge:     edge.kind === 'a2a-dispatch',
+        isMcpEdge:     edge.kind === 'mcp-tool',
+        isBusEdge:     false,
+        isCrossDomain: false,
+      } as SimEdge);
     }
 
     // ── PE-source provenance nodes (Manager#27) ─────────────────────────────
@@ -789,7 +1040,7 @@ export const MachineGraphView: React.FC = () => {
     // targets) or the domain OpenClaw portal for openclaw-fed groups.
     if (peSensorSources.length > 0) {
       const arcMachines = simNodes
-        .filter(n => !isPortalNode(n.id))
+        .filter(n => !isExternalInterconnectNode(n.id))
         .map(n => ({ id: n.id, perceptualMapping: { input: n.inputMapping } }));
       const peGroups = buildPeSourceGroups(peSensorSources, arcMachines);
       let gi = 0;
@@ -880,11 +1131,17 @@ export const MachineGraphView: React.FC = () => {
       .force('charge', d3.forceManyBody().strength(compact ? -180 : -500))
       .force('collision', d3.forceCollide().radius(compact ? COMPACT_R + 8 : 80))
       .force('domainX', d3.forceX<MachineNode & d3.SimulationNodeDatum>(
-        d => DOMAINS[(d.domain ?? 'general')].anchor.x * innerWidth,
-      ).strength(0.16))
+        d => isA2AAgentNode(d.id)
+          ? innerWidth * 0.98
+          : isMcpGatewayNode(d.id)
+            ? innerWidth * 1.08
+            : DOMAINS[(d.domain ?? 'general')].anchor.x * innerWidth,
+      ).strength(d => (isA2AAgentNode(d.id) || isMcpGatewayNode(d.id)) ? 0.25 : 0.16))
       .force('domainY', d3.forceY<MachineNode & d3.SimulationNodeDatum>(
-        d => DOMAINS[(d.domain ?? 'general')].anchor.y * innerHeight,
-      ).strength(0.16))
+        d => isA2AAgentNode(d.id) || isMcpGatewayNode(d.id)
+          ? innerHeight * 0.50
+          : DOMAINS[(d.domain ?? 'general')].anchor.y * innerHeight,
+      ).strength(d => (isA2AAgentNode(d.id) || isMcpGatewayNode(d.id)) ? 0.08 : 0.16))
       .alphaDecay(0.02);
 
     simRef.current = simulation as any;
@@ -997,7 +1254,7 @@ export const MachineGraphView: React.FC = () => {
       const byDomain = new Map<DomainId, (MachineNode & d3.SimulationNodeDatum)[]>();
       for (const d of DOMAIN_ORDER) byDomain.set(d, []);
       for (const n of simNodes) {
-        if (isPortalNode(n.id)) continue;
+        if (isExternalInterconnectNode(n.id) || n.role === 'pe-source') continue;
         byDomain.get((n.domain ?? 'general'))!.push(n);
       }
 
@@ -1047,20 +1304,37 @@ export const MachineGraphView: React.FC = () => {
       .data(simEdges)
       .join('path')
       .attr('class', (d: any) =>
-        `edge${d.isAcpEdge ? ' acp-edge' : ''}${d.isBusEdge ? ' bus-edge' : ''}${d.isPeSourceEdge ? ' pe-source-edge' : ''}`)
+        `edge${d.isAcpEdge ? ' acp-edge' : ''}${d.isA2AEdge ? ' a2a-edge' : ''}${d.isMcpEdge ? ' mcp-edge' : ''}${d.isBusEdge ? ' bus-edge' : ''}${d.isPeSourceEdge ? ' pe-source-edge' : ''}`)
       .attr('fill', 'none')
       .attr('stroke', (d: any) =>
         d.isPeSourceEdge ? peSourceColor(d.peOrigin ?? 'sensor')
-        : d.isAcpEdge ? colorsRef.current.acpEdge : d.isBusEdge ? colorsRef.current.busEdge : colorsRef.current.edgeIdle)
+        : d.isMcpEdge ? colorsRef.current.mcpEdge
+        : d.isA2AEdge ? colorsRef.current.a2aEdge
+        : d.isAcpEdge ? colorsRef.current.acpEdge
+        : d.isBusEdge ? colorsRef.current.busEdge
+        : colorsRef.current.edgeIdle)
       .attr('stroke-width', (d: any) =>
-        d.isPeSourceEdge ? 1.6 : d.isAcpEdge ? 1.8 : d.isBusEdge ? 3 : 2.5)
+        d.isPeSourceEdge ? 1.6
+        : d.isA2AEdge || d.isMcpEdge ? 2.2
+        : d.isAcpEdge ? 1.8
+        : d.isBusEdge ? 3 : 2.5)
       .attr('stroke-dasharray', (d: any) =>
-        d.isPeSourceEdge ? '2,3' : d.isAcpEdge ? '6,4' : '7,3')
+        d.isPeSourceEdge ? '2,3'
+        : d.isMcpEdge ? '3,3'
+        : d.isA2AEdge ? '5,3'
+        : d.isAcpEdge ? '6,4' : '7,3')
       .attr('opacity', (d: any) =>
-        d.isPeSourceEdge ? 0.7 : d.isAcpEdge ? 0.75 : d.isBusEdge ? 0.65 : 0.8)
+        d.isPeSourceEdge ? 0.7
+        : d.isA2AEdge || d.isMcpEdge ? 0.85
+        : d.isAcpEdge ? 0.75
+        : d.isBusEdge ? 0.65 : 0.8)
       .attr('marker-end', (d: any) =>
         d.isPeSourceEdge ? 'url(#mgv-arrow-pe)'
-        : d.isAcpEdge ? 'url(#mgv-arrow-acp)' : d.isBusEdge ? 'url(#mgv-arrow-bus)' : 'url(#mgv-arrow)');
+        : d.isMcpEdge ? 'url(#mgv-arrow-mcp)'
+        : d.isA2AEdge ? 'url(#mgv-arrow-a2a)'
+        : d.isAcpEdge ? 'url(#mgv-arrow-acp)'
+        : d.isBusEdge ? 'url(#mgv-arrow-bus)'
+        : 'url(#mgv-arrow)');
 
     linkSelRef.current = link as any;
 
@@ -1072,6 +1346,8 @@ export const MachineGraphView: React.FC = () => {
       .attr('font-size', '10px')
       .attr('fill', vizTheme.edge.label)
       .text((d: any) => {
+        if (d.isA2AEdge) return 'A2A dispatch';
+        if (d.isMcpEdge) return 'MCP tool';
         if (d.isPeSourceEdge) {
           return (d.peMachineCount ?? 1) > 1
             ? `${d.peSourceCount ?? 0} src ⇒ ${d.peMachineCount} machines`
@@ -1091,18 +1367,90 @@ export const MachineGraphView: React.FC = () => {
       .selectAll<SVGGElement, MachineNode & d3.SimulationNodeDatum>('g')
       .data(simNodes)
       .join('g')
-      // Portals get their own class, as pe-sources already did. Without it a portal
-      // was a plain `g.node` indistinguishable from the 1338 machine nodes
-      // around it — unaddressable from CSS, so nothing outside this file could
-      // find one. `isPortalNode(d.id)` rather than a role check: these carry
-      // role 'openclaw-virtual' here and 'openclaw-portal' there, and the id
-      // prefix is the one marker both agree on.
       .attr('class', (d: any) =>
         isPortalNode(d.id)       ? 'node openclaw-portal'
+        : isA2AAgentNode(d.id)   ? 'node a2a-agent'
+        : isMcpGatewayNode(d.id) ? 'node mcp-gateway'
         : d.role === 'pe-source' ? 'node pe-source'
         : 'node');
 
     nodeSelRef.current = node as any;
+
+    // ── A2A Agent nodes (both modes, #489) ───────────────────────────────────
+    const a2aNodeSel = node.filter((d: any) => isA2AAgentNode(d.id));
+    a2aNodeSel.append('rect')
+      .attr('width', compact ? 104 : 154).attr('height', compact ? 40 : 64)
+      .attr('x', compact ? -52 : -77).attr('y', compact ? -20 : -32)
+      .attr('rx', 12)
+      .attr('fill', colorsRef.current.a2aFill)
+      .attr('stroke', colorsRef.current.a2aNode)
+      .attr('stroke-width', 2.5);
+    a2aNodeSel.append('rect')
+      .attr('width', compact ? 96 : 146).attr('height', compact ? 32 : 56)
+      .attr('x', compact ? -48 : -73).attr('y', compact ? -16 : -28)
+      .attr('rx', 9)
+      .attr('fill', 'none')
+      .attr('stroke', colorsRef.current.a2aNode)
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', '4,3')
+      .attr('opacity', 0.6);
+    a2aNodeSel.append('text')
+      .attr('text-anchor', 'middle').attr('y', compact ? -5 : -12)
+      .attr('font-size', compact ? '7px' : '9px').attr('font-weight', 700)
+      .attr('fill', colorsRef.current.a2aNode)
+      .attr('pointer-events', 'none')
+      .text('◈ A2A AGENT');
+    a2aNodeSel.append('text')
+      .attr('text-anchor', 'middle').attr('y', compact ? 8 : 6)
+      .attr('font-size', compact ? '9px' : '12px').attr('font-weight', 700)
+      .attr('fill', vizTheme.text.primary)
+      .attr('pointer-events', 'none')
+      .text((d: any) => {
+        const label = String((d.metadata as A2AAgentNodeMetadata)?.agentName ?? d.name);
+        return label.length > (compact ? 14 : 20) ? `${label.slice(0, compact ? 13 : 19)}…` : label;
+      });
+    a2aNodeSel.filter(() => !compact).append('text')
+      .attr('text-anchor', 'middle').attr('y', 21)
+      .attr('font-size', '9px')
+      .attr('fill', vizTheme.text.secondary)
+      .attr('pointer-events', 'none')
+      .text((d: any) => {
+        const m = d.metadata as A2AAgentNodeMetadata;
+        return `${m.participation} · ${m.linkedDispatchers.length} disp`;
+      });
+
+    // ── MCP Gateway node (both modes, #489) ──────────────────────────────────
+    const mcpNodeSel = node.filter((d: any) => isMcpGatewayNode(d.id));
+    mcpNodeSel.append('polygon')
+      .attr('points', octagonPoints(compact ? 24 : 46))
+      .attr('fill', colorsRef.current.mcpFill)
+      .attr('stroke', colorsRef.current.mcpNode)
+      .attr('stroke-width', 2.5);
+    mcpNodeSel.append('polygon')
+      .attr('points', octagonPoints(compact ? 19 : 38))
+      .attr('fill', 'none')
+      .attr('stroke', colorsRef.current.mcpNode)
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', '3,2')
+      .attr('opacity', 0.65);
+    mcpNodeSel.append('text')
+      .attr('text-anchor', 'middle').attr('y', compact ? -2 : -10)
+      .attr('font-size', compact ? '8px' : '10px').attr('font-weight', 700)
+      .attr('fill', colorsRef.current.mcpNode)
+      .attr('pointer-events', 'none')
+      .text('MCP');
+    mcpNodeSel.append('text')
+      .attr('text-anchor', 'middle').attr('y', compact ? 9 : 6)
+      .attr('font-size', compact ? '7px' : '10px').attr('font-weight', 600)
+      .attr('fill', vizTheme.text.primary)
+      .attr('pointer-events', 'none')
+      .text((d: any) => (d.metadata as McpGatewayNodeMetadata)?.mcpWrapped ? 'ACS-Wrapped' : 'Gateway');
+    mcpNodeSel.filter(() => !compact).append('text')
+      .attr('text-anchor', 'middle').attr('y', 20)
+      .attr('font-size', '9px')
+      .attr('fill', vizTheme.text.secondary)
+      .attr('pointer-events', 'none')
+      .text((d: any) => `${(d.metadata as McpGatewayNodeMetadata)?.mcpCallsTotal ?? 0} calls`);
 
     // ── PE-source provenance pills (both modes) ──────────────────────────────
     const peNodeSel = node.filter((d: any) => d.role === 'pe-source');
@@ -1265,7 +1613,7 @@ export const MachineGraphView: React.FC = () => {
         .attr('font-size', '10px')
         .attr('font-weight', 700)
         .attr('fill', colorsRef.current.openclawStroke)
-        .text(() => `⬡ OpenClaw Portal`);
+        .text((d: any) => `⬡ ${(d.metadata as PortalNodeMetadata).transportLabel}`);
 
       node.filter((d: any) => isPortalNode(d.id))
         .append('text')
@@ -1344,7 +1692,7 @@ export const MachineGraphView: React.FC = () => {
         .attr('opacity', 0.65);
 
       // Standard cards for non-virtual standard + agent-dispatcher nodes
-      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isPortalNode(d.id))
+      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append('rect')
         .attr('width', 160)
         .attr('height', 100)
@@ -1377,7 +1725,7 @@ export const MachineGraphView: React.FC = () => {
         .attr('pointer-events', 'none')
         .text('ACP');
 
-      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isPortalNode(d.id))
+      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append('text')
         .attr('text-anchor', 'middle')
         .attr('y', -20)
@@ -1386,7 +1734,7 @@ export const MachineGraphView: React.FC = () => {
         .attr('fill', vizTheme.text.primary)
         .text((d: MachineNode) => d.name);
 
-      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isPortalNode(d.id))
+      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append('text')
         .attr('text-anchor', 'middle')
         .attr('y', 0)
@@ -1394,7 +1742,7 @@ export const MachineGraphView: React.FC = () => {
         .attr('fill', vizTheme.accent.input)
         .text((d: MachineNode) => `In: [${d.inputMapping.offset}:${d.inputMapping.offset + d.inputMapping.length}]`);
 
-      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isPortalNode(d.id))
+      node.filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append('text')
         .attr('text-anchor', 'middle')
         .attr('y', 15)
@@ -1403,7 +1751,7 @@ export const MachineGraphView: React.FC = () => {
         .text((d: MachineNode) => `Out: [${d.outputMapping.offset}:${d.outputMapping.offset + d.outputMapping.length}]`);
 
       const stepText = node
-        .filter((d: any) => d.role !== 'pe-source' && !isPortalNode(d.id))
+        .filter((d: any) => d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append<SVGTextElement>('text')
         .attr('text-anchor', 'middle')
         .attr('y', 35)
@@ -1416,7 +1764,7 @@ export const MachineGraphView: React.FC = () => {
       // Created once; visibility is toggled by a separate effect when
       // mqttMachineIds changes so the badge tracks real-time MQTT source data.
       const mqttBadge = node
-        .filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isPortalNode(d.id))
+        .filter((d: any) => d.role !== 'interconnect' && d.role !== 'pe-source' && !isExternalInterconnectNode(d.id))
         .append<SVGGElement>('g')
         .attr('class', 'mqtt-badge')
         .attr('transform', 'translate(-78, -46)')
@@ -1468,7 +1816,7 @@ export const MachineGraphView: React.FC = () => {
 
     // Double-click — navigate to that machine's interconnect view
     node.on('dblclick', (_event: any, d: any) => {
-      if (isPortalNode(d.id)) return;
+      if (isExternalInterconnectNode(d.id) || d.role === 'pe-source') return;
       loadMachineRef.current(d.id);
     });
 
@@ -1478,22 +1826,29 @@ export const MachineGraphView: React.FC = () => {
         if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current);
         if (isPortalNode(d.id)) {
           tooltipTimerRef.current = setTimeout(() => {
-            const meta = d.metadata as PortalNodeMetadata;
-            setPortalTooltip({
-              domainId:     meta.domainId,
-              domainLabel:  meta.domainLabel,
-              domainColor:  meta.domainColor,
-              // The pointer, in viewport coordinates: FloatingTooltip places it (#248).
-              x: event.clientX,
-              y: event.clientY,
-              dispatchers:  meta.dispatchers,
-              buses:        meta.buses,
-              semanticLanes: meta.semanticLanes,
-              acpPsRegion:  meta.acpPsRegion,
-            });
+            const meta = (portalMetadataByIdRef.current.get(d.id) ?? d.metadata) as PortalNodeMetadata;
+            if (!meta) return;
+            showPortalTooltipRef.current(meta, event.clientX, event.clientY);
           }, 180);
           return;
         }
+        if (isA2AAgentNode(d.id)) {
+          tooltipTimerRef.current = setTimeout(() => {
+            const meta = (externalInterconnectsRef.current.a2aAgents.get(d.id) ?? d.metadata) as A2AAgentNodeMetadata;
+            if (!meta) return;
+            showA2ATooltipRef.current(meta, event.clientX, event.clientY);
+          }, 180);
+          return;
+        }
+        if (isMcpGatewayNode(d.id)) {
+          tooltipTimerRef.current = setTimeout(() => {
+            const meta = (externalInterconnectsRef.current.mcpGateway ?? d.metadata) as McpGatewayNodeMetadata;
+            if (!meta) return;
+            showMcpTooltipRef.current(meta, event.clientX, event.clientY);
+          }, 180);
+          return;
+        }
+        if (d.role === 'pe-source') return;
         tooltipTimerRef.current = setTimeout(() => {
           // The pointer, in viewport coordinates: SequenceTooltip places itself (#248).
           showTooltipRef.current(d.id, d.name, event.clientX, event.clientY);
@@ -1504,11 +1859,13 @@ export const MachineGraphView: React.FC = () => {
         tooltipTimerRef.current = setTimeout(() => {
           setTooltip(prev => (prev?.pinned ? prev : null));
           setPortalTooltip(null);
+          setA2ATooltip(null);
+          setMcpTooltip(null);
         }, 220);
       })
       .on('click.tooltip', (_event: any, d: any) => {
         if (didDrag) return;
-        if (isPortalNode(d.id)) return; // no click-pin for portals
+        if (isExternalInterconnectNode(d.id) || d.role === 'pe-source') return;
         setTooltip(prev => {
           if (!prev || prev.machineId !== d.id) return prev;
           return prev.pinned ? null : { ...prev, pinned: true };
@@ -1594,9 +1951,10 @@ export const MachineGraphView: React.FC = () => {
     applyGraphFilter();
 
     return () => { simulation.stop(); };
-    // layoutEpoch forces rebuild on user reset; themeId forces rebuild on theme change
+    // layoutEpoch forces rebuild on user reset; themeId forces rebuild on theme change;
+    // externalTopologyKey rebuilds only when A2A/MCP/OpenClaw node topology changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphData, dimensions, layoutEpoch, themeId, peSensorSources]);
+  }, [graphData, dimensions, layoutEpoch, themeId, peSensorSources, externalTopologyKey]);
 
   // ── PE-source arc pulse (Manager#27 Phase 3) ──────────────────────────────
   // Flare feed-forward arcs whose stimulated elements are non-zero in the
@@ -1660,6 +2018,9 @@ export const MachineGraphView: React.FC = () => {
           typeof d.source === 'object' ? d.source.id : d.source,
         ))
         .attr('marker-end', (d: any) => {
+          if (d.isPeSourceEdge) return 'url(#mgv-arrow-pe)';
+          if (d.isMcpEdge) return 'url(#mgv-arrow-mcp)';
+          if (d.isA2AEdge) return 'url(#mgv-arrow-a2a)';
           if (d.isAcpEdge) return 'url(#mgv-arrow-acp)';
           if (d.isBusEdge) return 'url(#mgv-arrow-bus)';
           const srcId = typeof d.source === 'object' ? d.source.id : d.source;
@@ -1670,7 +2031,7 @@ export const MachineGraphView: React.FC = () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const nodeShape: d3.Selection<any, MachineNode, SVGGElement, unknown> = compactModeRef.current
       ? node.filter((d: any) => d.role === 'standard').select<SVGCircleElement>('circle')
-      : node.filter((d: any) => !isPortalNode(d.id) && d.role !== 'interconnect').select<SVGRectElement>('rect:last-of-type');
+      : node.filter((d: any) => !isExternalInterconnectNode(d.id) && d.role !== 'interconnect' && d.role !== 'pe-source').select<SVGRectElement>('rect:last-of-type');
     nodeShape
       .attr('fill', (d: MachineNode) => {
         const state = getMachineColorState(currentStep?.machineResults?.[d.id]);
@@ -1775,6 +2136,9 @@ export const MachineGraphView: React.FC = () => {
   const corpusCovered   = corpusLoaded >= corpusTotal;
   const busNodeCount    = graphData.nodes.filter(n => getNodeRole(n) === 'interconnect').length;
   const dispatcherCount = graphData.nodes.filter(n => getNodeRole(n) === 'agent-dispatcher').length;
+  const a2aAgentCount   = externalInterconnects.a2aAgents.size;
+  const hasMcpGateway   = externalInterconnects.mcpGateway !== null;
+  const portalLabel     = portalDisplayLabel(openClawEnabled);
 
   return (
     <div className="machine-graph-view" ref={containerRef}>
@@ -1783,7 +2147,13 @@ export const MachineGraphView: React.FC = () => {
         <Graph3DToggle is3D={is3D} onToggle={() => setIs3D(v => !v)} />
 
         {is3D && (
-          <Graph3DView mode="machines" onMachineHover={handle3DMachineHover} />
+          <Graph3DView
+            mode="machines"
+            onMachineHover={handle3DMachineHover}
+            a2aStatus={a2aStatus}
+            integrationsStatus={integrationsStatus}
+            pendingAsksCount={pendingAsksCount}
+          />
         )}
 
         {/* ── Corpus coverage chip — top-right corner ── */}
@@ -1810,7 +2180,19 @@ export const MachineGraphView: React.FC = () => {
             {dispatcherCount > 0 && (
               <>
                 <span style={{ color: themeTokens.text.muted }}>·</span>
-                <span style={{ color: themeTokens.openclaw.node }}>{dispatcherCount} ACP</span>
+                <span style={{ color: themeTokens.openclaw.node }}>{dispatcherCount} {openClawEnabled ? 'ACP' : 'disp'}</span>
+              </>
+            )}
+            {a2aAgentCount > 0 && (
+              <>
+                <span style={{ color: themeTokens.text.muted }}>·</span>
+                <span style={{ color: themeTokens.a2a.node }}>{a2aAgentCount} A2A</span>
+              </>
+            )}
+            {hasMcpGateway && (
+              <>
+                <span style={{ color: themeTokens.text.muted }}>·</span>
+                <span style={{ color: themeTokens.mcp.node }}>MCP</span>
               </>
             )}
           </div>
@@ -1868,6 +2250,14 @@ export const MachineGraphView: React.FC = () => {
                 <span className="vis-legend-dash" style={{ borderColor: themeTokens.openclaw.edge, borderStyle: 'dashed' }} />
                 <span style={{ color: themeTokens.openclaw.node }}>ACP dispatch</span>
               </div>
+              <div className="vis-legend-item">
+                <span className="vis-legend-dash" style={{ borderColor: themeTokens.a2a.edge, borderStyle: 'dashed' }} />
+                <span style={{ color: themeTokens.a2a.node }}>A2A dispatch</span>
+              </div>
+              <div className="vis-legend-item">
+                <span className="vis-legend-dash" style={{ borderColor: themeTokens.mcp.edge, borderStyle: 'dotted' }} />
+                <span style={{ color: themeTokens.mcp.node }}>MCP tool call</span>
+              </div>
               <div className="vis-legend-divider" />
               <div className="vis-legend-item" style={{ fontSize: '10px', color: themeTokens.text.secondary, letterSpacing: '0.5px', fontWeight: 600, textTransform: 'uppercase' }}>
                 Node Roles
@@ -1885,7 +2275,7 @@ export const MachineGraphView: React.FC = () => {
                   display: 'inline-block', width: 12, height: 12, flexShrink: 0, borderRadius: '50%',
                   background: themeTokens.openclaw.fill, border: `1.5px dashed ${themeTokens.openclaw.edge}`,
                 }} />
-                <span style={{ color: themeTokens.openclaw.node }}>Agent Dispatcher (ACP) · {dispatcherCount}</span>
+                <span style={{ color: themeTokens.openclaw.node }}>Agent Dispatcher · {dispatcherCount}</span>
               </div>
               {dispatcherCount > 0 && (
                 <div className="vis-legend-item">
@@ -1894,7 +2284,26 @@ export const MachineGraphView: React.FC = () => {
                     background: themeTokens.openclaw.fill, border: `1.5px dashed ${themeTokens.openclaw.edge}`,
                     clipPath: 'polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%)',
                   }} />
-                  <span style={{ color: themeTokens.openclaw.node }}>OpenClaw Domain Portal</span>
+                  <span style={{ color: themeTokens.openclaw.node }}>{portalLabel}</span>
+                </div>
+              )}
+              {a2aAgentCount > 0 && (
+                <div className="vis-legend-item">
+                  <span style={{
+                    display: 'inline-block', width: 12, height: 12, flexShrink: 0, borderRadius: 3,
+                    background: themeTokens.a2a.fill, border: `1.5px solid ${themeTokens.a2a.node}`,
+                  }} />
+                  <span style={{ color: themeTokens.a2a.node }}>A2A Agent · {a2aAgentCount}</span>
+                </div>
+              )}
+              {hasMcpGateway && (
+                <div className="vis-legend-item">
+                  <span style={{
+                    display: 'inline-block', width: 12, height: 12, flexShrink: 0,
+                    background: themeTokens.mcp.fill, border: `1.5px solid ${themeTokens.mcp.node}`,
+                    clipPath: 'polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%)',
+                  }} />
+                  <span style={{ color: themeTokens.mcp.node }}>MCP Gateway</span>
                 </div>
               )}
               {/* ── Filter panel (node-type chips, focus views, semantic lanes, reset) ── */}
@@ -2012,7 +2421,7 @@ export const MachineGraphView: React.FC = () => {
                 color: '#ff6b35', fontSize: 14, fontWeight: 700,
               }}>⬡</span>
               <span style={{ color: '#ff6b35', fontWeight: 700, fontSize: 12 }}>
-                OpenClaw Portal
+                {portalTooltip.transportLabel}
               </span>
               <span style={{ color: portalTooltip.domainColor, fontWeight: 600, fontSize: 11 }}>
                 · {portalTooltip.domainLabel}
@@ -2066,6 +2475,160 @@ export const MachineGraphView: React.FC = () => {
             <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #1a3352', color: '#3d5a72', fontSize: 10 }}>
               Completions return to {portalTooltip.acpPsRegion}
             </div>
+          </FloatingTooltip>
+        )}
+
+        {/* Shared 2D/3D A2A Agent tooltip (#489) */}
+        {a2aTooltip && (
+          <FloatingTooltip
+            anchor={{ x: a2aTooltip.x, y: a2aTooltip.y }}
+            className="a2a-tooltip"
+            style={{
+              zIndex:      120,
+              background:  'rgba(4,10,20,0.96)',
+              border:      `1px solid ${themeTokens.a2a.node}`,
+              borderRadius: 8,
+              padding:     '10px 14px',
+              minWidth:    'min(260px, calc(100vw - 16px))',
+              maxWidth:    'min(380px, calc(100vw - 16px))',
+              maxHeight:   'calc(100vh - 16px)',
+              overflow:    'hidden',
+              boxSizing:   'border-box',
+              boxShadow:   '0 4px 24px rgba(0,0,0,0.6)',
+              pointerEvents: 'none',
+              fontFamily:  'ui-monospace,monospace',
+              fontSize:    11,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ color: themeTokens.a2a.node, fontSize: 14, fontWeight: 700 }}>◈</span>
+              <span style={{ color: themeTokens.a2a.node, fontWeight: 700, fontSize: 12 }}>
+                A2A Agent
+              </span>
+              <span style={{ color: '#e2e8f0', fontWeight: 600, fontSize: 11 }}>
+                · {a2aTooltip.meta.agentName}
+              </span>
+            </div>
+
+            <div style={{ color: '#94a3b8', fontSize: 10, marginBottom: 6 }}>
+              Participation:{' '}
+              <span style={{ color: a2aTooltip.meta.participation === 'active' ? '#22c55e' : '#eab308', fontWeight: 700 }}>
+                {a2aTooltip.meta.participation}
+              </span>
+              {' · '}Sessions: <span style={{ color: '#e2e8f0' }}>{a2aTooltip.meta.openSessions}</span>
+              {' · '}Pending Asks:{' '}
+              <span style={{ color: a2aTooltip.meta.pendingAsksCount > 0 ? '#f59e0b' : '#94a3b8', fontWeight: 700 }}>
+                {a2aTooltip.meta.pendingAsksCount}
+              </span>
+            </div>
+
+            <div style={{ color: '#7a9ab8', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>
+              Telemetry
+            </div>
+            <div style={{ color: '#cbd5e1', marginLeft: 8, marginBottom: 6, fontSize: 10, lineHeight: 1.5 }}>
+              Dispatches: {a2aTooltip.meta.telemetry.dispatchesTotal}
+              {' '}(ok {a2aTooltip.meta.telemetry.dispatchesDelivered} · parked {a2aTooltip.meta.telemetry.dispatchesParked} · fail {a2aTooltip.meta.telemetry.dispatchesFailed})
+              <br />
+              Ingress: {a2aTooltip.meta.telemetry.ingressCommitted}/{a2aTooltip.meta.telemetry.ingressTotal} committed
+              {' · '}MCP calls: {a2aTooltip.meta.telemetry.mcpCallsTotal}
+            </div>
+
+            {a2aTooltip.meta.linkedDispatchers.length > 0 && (
+              <>
+                <div style={{ color: '#7a9ab8', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>
+                  Linked Dispatchers ({a2aTooltip.meta.linkedDispatchers.length})
+                </div>
+                {a2aTooltip.meta.linkedDispatchers.slice(0, 6).map(d => (
+                  <div key={d.id} style={{ color: themeTokens.a2a.node, marginLeft: 8, marginBottom: 2, fontSize: 10 }}>
+                    ↯ {d.name}
+                  </div>
+                ))}
+                {a2aTooltip.meta.linkedDispatchers.length > 6 && (
+                  <div style={{ color: '#64748b', marginLeft: 8, fontSize: 10 }}>
+                    +{a2aTooltip.meta.linkedDispatchers.length - 6} more
+                  </div>
+                )}
+              </>
+            )}
+
+            <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #1a3352', color: '#64748b', fontSize: 10 }}>
+              A2A {a2aTooltip.meta.a2aVersion ?? '—'} · ACS {a2aTooltip.meta.acsVersion ?? '—'}
+              {a2aTooltip.meta.tlsProfile ? ` · ${a2aTooltip.meta.tlsProfile}` : ''}
+              {a2aTooltip.meta.policyDigest ? ` · policy ${a2aTooltip.meta.policyDigest.slice(0, 12)}` : ''}
+            </div>
+          </FloatingTooltip>
+        )}
+
+        {/* Shared 2D/3D MCP Gateway tooltip (#489) */}
+        {mcpTooltip && (
+          <FloatingTooltip
+            anchor={{ x: mcpTooltip.x, y: mcpTooltip.y }}
+            className="mcp-tooltip"
+            style={{
+              zIndex:      120,
+              background:  'rgba(4,10,20,0.96)',
+              border:      `1px solid ${themeTokens.mcp.node}`,
+              borderRadius: 8,
+              padding:     '10px 14px',
+              minWidth:    'min(260px, calc(100vw - 16px))',
+              maxWidth:    'min(380px, calc(100vw - 16px))',
+              maxHeight:   'calc(100vh - 16px)',
+              overflow:    'hidden',
+              boxSizing:   'border-box',
+              boxShadow:   '0 4px 24px rgba(0,0,0,0.6)',
+              pointerEvents: 'none',
+              fontFamily:  'ui-monospace,monospace',
+              fontSize:    11,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ color: themeTokens.mcp.node, fontSize: 14, fontWeight: 700 }}>⯃</span>
+              <span style={{ color: themeTokens.mcp.node, fontWeight: 700, fontSize: 12 }}>
+                {mcpTooltip.meta.label}
+              </span>
+            </div>
+
+            <div style={{ color: '#94a3b8', fontSize: 10, marginBottom: 6, lineHeight: 1.5 }}>
+              Transport: <span style={{ color: '#e2e8f0' }}>{mcpTooltip.meta.transport}</span>
+              <br />
+              ACS Wrapped:{' '}
+              <span style={{ color: mcpTooltip.meta.mcpWrapped ? '#22c55e' : '#eab308', fontWeight: 700 }}>
+                {mcpTooltip.meta.mcpWrapped ? 'yes' : 'no'}
+              </span>
+              {' · '}Integration:{' '}
+              <span style={{ color: mcpTooltip.meta.integrationEnabled ? '#22c55e' : '#94a3b8' }}>
+                {mcpTooltip.meta.integrationEnabled
+                  ? (mcpTooltip.meta.integrationConnected ? 'connected' : 'enabled')
+                  : 'off'}
+              </span>
+              <br />
+              MCP Calls: <span style={{ color: '#e2e8f0', fontWeight: 700 }}>{mcpTooltip.meta.mcpCallsTotal}</span>
+            </div>
+
+            {mcpTooltip.meta.linkedAgents.length > 0 && (
+              <>
+                <div style={{ color: '#7a9ab8', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>
+                  Linked A2A Agents ({mcpTooltip.meta.linkedAgents.length})
+                </div>
+                {mcpTooltip.meta.linkedAgents.map(a => (
+                  <div key={a} style={{ color: themeTokens.a2a.node, marginLeft: 8, marginBottom: 2, fontSize: 10 }}>
+                    ◈ {a}
+                  </div>
+                ))}
+              </>
+            )}
+
+            {mcpTooltip.meta.allowedTools.length > 0 && (
+              <>
+                <div style={{ color: '#7a9ab8', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 6, marginBottom: 4 }}>
+                  Allowed Tools ({mcpTooltip.meta.allowedTools.length})
+                </div>
+                <div style={{ color: themeTokens.mcp.node, marginLeft: 8, fontSize: 10 }}>
+                  {mcpTooltip.meta.allowedTools.slice(0, 8).join(', ')}
+                  {mcpTooltip.meta.allowedTools.length > 8 ? ` +${mcpTooltip.meta.allowedTools.length - 8}` : ''}
+                </div>
+              </>
+            )}
           </FloatingTooltip>
         )}
       </div>

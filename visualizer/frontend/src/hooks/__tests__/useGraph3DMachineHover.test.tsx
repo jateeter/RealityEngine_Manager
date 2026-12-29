@@ -26,8 +26,12 @@ import { renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { useGraph3DMachineHover } from '../useGraph3DMachineHover';
-import { portalNodeId } from '../../components/machineDomains';
-import type { PortalNodeMetadata } from '../../components/machineDomains';
+import {
+  portalNodeId, a2aAgentNodeId, MCP_GATEWAY_NODE_ID,
+} from '../../components/machineDomains';
+import type {
+  PortalNodeMetadata, A2AAgentNodeMetadata, McpGatewayNodeMetadata,
+} from '../../components/machineDomains';
 
 const OPEN_MS = 160;
 const CLOSE_MS = 220;
@@ -37,6 +41,7 @@ const RECT = { left: 100, top: 40 } as DOMRect;
 
 const SAMPLE_PORTAL: PortalNodeMetadata = {
   isPortal: true,
+  transportLabel: 'Agent Portal',
   domainId: 'healthservices',
   domainLabel: 'Health Services',
   domainColor: '#4caf50',
@@ -47,12 +52,46 @@ const SAMPLE_PORTAL: PortalNodeMetadata = {
   dispatcherCount: 1,
 };
 
+const SAMPLE_A2A: A2AAgentNodeMetadata = {
+  isA2AAgent: true,
+  agentName: 'document-reviewer',
+  participation: 'active',
+  enabled: true,
+  a2aVersion: '1.0',
+  acsVersion: '0.1.5',
+  mcpWrapped: true,
+  openSessions: 1,
+  pendingAsksCount: 0,
+  telemetry: {
+    dispatchesTotal: 2, dispatchesDelivered: 2, dispatchesParked: 0,
+    dispatchesFailed: 0, ingressTotal: 2, ingressCommitted: 2, mcpCallsTotal: 1,
+  },
+  linkedDispatchers: [{ id: 'ai-doc-review', name: 'AI Document Review Workflow' }],
+};
+
+const SAMPLE_MCP: McpGatewayNodeMetadata = {
+  isMcpGateway: true,
+  label: 'MCP Gateway (ACS)',
+  transport: 'ACS-wrapped MCP',
+  mcpWrapped: true,
+  integrationEnabled: true,
+  integrationConnected: true,
+  mcpCallsTotal: 1,
+  allowedTools: ['read_asset'],
+  linkedAgents: ['document-reviewer'],
+  linkedDispatchers: [{ id: 'ai-doc-review', name: 'AI Document Review Workflow' }],
+};
+
 function setup(
   names: Record<string, string> = { 'machine-a': 'Fall Detection' },
   portals: Record<string, PortalNodeMetadata> = { [portalNodeId('healthservices')]: SAMPLE_PORTAL },
+  a2aAgents: Record<string, A2AAgentNodeMetadata> = { [a2aAgentNodeId('document-reviewer')]: SAMPLE_A2A },
+  mcpGateway: McpGatewayNodeMetadata | undefined = SAMPLE_MCP,
 ) {
   const show = vi.fn();
   const showPortal = vi.fn();
+  const showA2A = vi.fn();
+  const showMcp = vi.fn();
   const dismiss = vi.fn();
   const container = {
     current: { getBoundingClientRect: () => RECT } as unknown as HTMLElement,
@@ -60,6 +99,8 @@ function setup(
   const timerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
   const showTooltipRef = { current: show };
   const showPortalTooltipRef = { current: showPortal };
+  const showA2ATooltipRef = { current: showA2A };
+  const showMcpTooltipRef = { current: showMcp };
 
   const hook = renderHook(() =>
     useGraph3DMachineHover({
@@ -69,10 +110,14 @@ function setup(
       machineName: (id: string) => names[id],
       portalMeta: (id: string) => portals[id],
       showPortalTooltipRef,
+      a2aMeta: (id: string) => a2aAgents[id],
+      showA2ATooltipRef,
+      mcpMeta: (id: string) => (id === MCP_GATEWAY_NODE_ID ? mcpGateway : undefined),
+      showMcpTooltipRef,
       dismiss,
     }),
   );
-  return { hook, show, showPortal, dismiss, timerRef };
+  return { hook, show, showPortal, showA2A, showMcp, dismiss, timerRef };
 }
 
 describe('useGraph3DMachineHover (#90)', () => {
@@ -199,5 +244,23 @@ describe('useGraph3DMachineHover (#90)', () => {
 
     expect(showPortal).not.toHaveBeenCalled();
     expect(show).toHaveBeenCalledWith('machine-a', 'Fall Detection', 320, 210);
+  });
+
+  it('opens the A2A agent tooltip for a known A2A node id (#489)', () => {
+    const { hook, show, showA2A } = setup();
+
+    hook.result.current(a2aAgentNodeId('document-reviewer'), 410, 260);
+    vi.advanceTimersByTime(OPEN_MS);
+    expect(showA2A).toHaveBeenCalledWith(SAMPLE_A2A, 410, 260);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it('opens the MCP gateway tooltip for the MCP gateway node id (#489)', () => {
+    const { hook, show, showMcp } = setup();
+
+    hook.result.current(MCP_GATEWAY_NODE_ID, 440, 280);
+    vi.advanceTimersByTime(OPEN_MS);
+    expect(showMcp).toHaveBeenCalledWith(SAMPLE_MCP, 440, 280);
+    expect(show).not.toHaveBeenCalled();
   });
 });

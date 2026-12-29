@@ -22,6 +22,8 @@ const TOKEN_SHAPE: Record<string, string[]> = {
   outline: ['idle','focus','hover'],
   bus:     ['interconnectStroke','interconnectFill','barBg','semanticLane'],
   openclaw:['node','fill','edge'],
+  a2a:     ['node','fill','edge'],
+  mcp:     ['node','fill','edge'],
   card:    ['firedFill','firedStroke'],
 };
 

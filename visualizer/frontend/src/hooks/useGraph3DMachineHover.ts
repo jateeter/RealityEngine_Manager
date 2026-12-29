@@ -34,8 +34,12 @@
 
 import { useCallback, useEffect } from 'react';
 import type { RefObject } from 'react';
-import { isPortalNode } from '../components/machineDomains';
-import type { PortalNodeMetadata } from '../components/machineDomains';
+import { isPortalNode, isA2AAgentNode, isMcpGatewayNode } from '../components/machineDomains';
+import type {
+  PortalNodeMetadata,
+  A2AAgentNodeMetadata,
+  McpGatewayNodeMetadata,
+} from '../components/machineDomains';
 
 /** Open delay, ms — long enough that crossing a sphere does not open a panel. */
 const OPEN_MS = 160;
@@ -63,7 +67,15 @@ export interface Graph3DMachineHoverOptions {
   portalMeta?: (portalId: string) => PortalNodeMetadata | undefined;
   /** Opens the portal tooltip (#488). Held in a ref like `showTooltipRef`. */
   showPortalTooltipRef?: RefObject<(meta: PortalNodeMetadata, x: number, y: number) => void>;
-  /** Dismiss unpinned machine tooltip and any portal tooltip. */
+  /** A2A agent node id → A2A tooltip metadata (#489). */
+  a2aMeta?: (nodeId: string) => A2AAgentNodeMetadata | undefined;
+  /** Opens the A2A agent tooltip (#489). */
+  showA2ATooltipRef?: RefObject<(meta: A2AAgentNodeMetadata, x: number, y: number) => void>;
+  /** MCP gateway node id → MCP tooltip metadata (#489). */
+  mcpMeta?: (nodeId: string) => McpGatewayNodeMetadata | undefined;
+  /** Opens the MCP gateway tooltip (#489). */
+  showMcpTooltipRef?: RefObject<(meta: McpGatewayNodeMetadata, x: number, y: number) => void>;
+  /** Dismiss unpinned machine tooltip and any portal/interconnect tooltip. */
   dismiss: () => void;
 }
 
@@ -78,7 +90,10 @@ export function useGraph3DMachineHover(
 ): Graph3DMachineHoverHandler {
   const {
     containerRef, timerRef, showTooltipRef, machineName,
-    portalMeta, showPortalTooltipRef, dismiss,
+    portalMeta, showPortalTooltipRef,
+    a2aMeta, showA2ATooltipRef,
+    mcpMeta, showMcpTooltipRef,
+    dismiss,
   } = opts;
 
   // A pending timer outliving the component would fire into an unmounted tree.
@@ -105,14 +120,34 @@ export function useGraph3DMachineHover(
       };
     };
 
-    // Route synthetic OpenClaw portal nodes to the portal tooltip (#488)
-    // before looking up real corpus machines in `graphData.nodes`.
+    // Route synthetic portal, A2A agent, and MCP gateway nodes to their
+    // dedicated tooltips (#488, #489) before looking up corpus machines.
     if (isPortalNode(machineId)) {
       const meta = portalMeta?.(machineId);
       if (!meta || !showPortalTooltipRef) return;
       const { x, y } = resolveAnchor();
       timerRef.current = setTimeout(() => {
         showPortalTooltipRef.current(meta, x, y);
+      }, OPEN_MS);
+      return;
+    }
+
+    if (isA2AAgentNode(machineId)) {
+      const meta = a2aMeta?.(machineId);
+      if (!meta || !showA2ATooltipRef) return;
+      const { x, y } = resolveAnchor();
+      timerRef.current = setTimeout(() => {
+        showA2ATooltipRef.current(meta, x, y);
+      }, OPEN_MS);
+      return;
+    }
+
+    if (isMcpGatewayNode(machineId)) {
+      const meta = mcpMeta?.(machineId);
+      if (!meta || !showMcpTooltipRef) return;
+      const { x, y } = resolveAnchor();
+      timerRef.current = setTimeout(() => {
+        showMcpTooltipRef.current(meta, x, y);
       }, OPEN_MS);
       return;
     }
@@ -126,7 +161,13 @@ export function useGraph3DMachineHover(
     timerRef.current = setTimeout(() => {
       showTooltipRef.current(machineId, name, x, y);
     }, OPEN_MS);
-  }, [containerRef, timerRef, showTooltipRef, machineName, portalMeta, showPortalTooltipRef, dismiss]);
+  }, [
+    containerRef, timerRef, showTooltipRef, machineName,
+    portalMeta, showPortalTooltipRef,
+    a2aMeta, showA2ATooltipRef,
+    mcpMeta, showMcpTooltipRef,
+    dismiss,
+  ]);
 }
 
 export default useGraph3DMachineHover;

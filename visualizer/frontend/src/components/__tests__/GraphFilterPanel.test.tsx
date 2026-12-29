@@ -53,6 +53,8 @@ vi.mock('../../contexts/ThemeContext', () => ({
   useTheme: () => ({
     tokens: {
       openclaw: { node: '#ff6b35' },
+      a2a:      { node: '#14b8a6' },
+      mcp:      { node: '#eab308' },
     },
   }),
 }));
@@ -95,14 +97,14 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 describe('GraphFilterPanel — node-type chips', () => {
-  it('renders a chip for each of the 5 node-type categories', () => {
+  it('renders a chip for each of the 7 node-type categories', () => {
     renderPanel();
     const chips = screen.getAllByRole('button', { hidden: false });
     const chipLabels = chips.map(c => c.textContent);
     for (const type of ALL_FILTER_NODE_TYPES) {
       expect(chipLabels).toContain(FILTER_NODE_TYPE_LABELS[type]);
     }
-    expect(ALL_FILTER_NODE_TYPES).toHaveLength(5);
+    expect(ALL_FILTER_NODE_TYPES).toHaveLength(7);
   });
 
   it('all chips start with aria-pressed="true" (all types enabled)', () => {
@@ -136,6 +138,12 @@ describe('GraphFilterPanel — node-type chips', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Portals/i }));
     expect(mockToggleNodeType).toHaveBeenCalledWith('openclaw-virtual');
+
+    fireEvent.click(screen.getByRole('button', { name: /A2A Agents/i }));
+    expect(mockToggleNodeType).toHaveBeenCalledWith('a2a-agent');
+
+    fireEvent.click(screen.getByRole('button', { name: /MCP Gateway/i }));
+    expect(mockToggleNodeType).toHaveBeenCalledWith('mcp-gateway');
   });
 
   it('chip group has correct ARIA group role and label', () => {

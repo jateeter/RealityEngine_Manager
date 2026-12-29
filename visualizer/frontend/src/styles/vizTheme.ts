@@ -69,6 +69,18 @@ export const vizTheme = {
     fill:  'rgba(255,107,53,0.12)',
     edge:  '#ff6b35',
   },
+
+  a2a: {
+    node:  '#14b8a6',                      // teal — A2A agent (localLangChainStack)
+    fill:  'rgba(20,184,166,0.14)',
+    edge:  '#14b8a6',
+  },
+
+  mcp: {
+    node:  '#eab308',                      // amber-gold — MCP gateway
+    fill:  'rgba(234,179,8,0.14)',
+    edge:  '#eab308',
+  },
 } as const;
 
 export type VizTheme = typeof vizTheme;
