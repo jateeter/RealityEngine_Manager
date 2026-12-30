@@ -326,6 +326,21 @@ describe('InstantiationController', () => {
     expect(parked.reason).toMatch(/lanes for .*: socket hang up/);
   });
 
+  it('a 409 from lane allocation recycles the clone and throws without calling lifecycle.fail', async () => {
+    const w = world({
+      lanesHandler: async () => ({ status: 409, body: { error: 'this clone already holds lanes' } })
+    });
+    const f = w.add('frame-44444444-4');
+    await w.controller.tick();
+    const clone = `machine-ifrs-sec01-verifier.cpp-1.${envelopeOf(f.frameId, 1)}`;
+    expect(w.calls).toEqual([`clone ${clone}`, 'resume k0', `lanes ${clone}`, `recycle ${clone} g0`]);
+    expect(w.calls.filter((c) => c.startsWith('fail'))).toEqual([]);
+    expect(w.live.size).toBe(0);
+    expect(last(f.continuations)).toMatchObject({ continuationId: 'k0', status: 'resumed', resumableBy: { role: 'engine' } });
+    expect(last(w.controller.history)).toMatchObject({ outcome: 'failed' });
+    expect(last(w.controller.history)!.detail).toMatch(/409 .*this clone already holds lanes/);
+  });
+
   it('reports pool use and queue depth for the dashboard', async () => {
     const w = world();
     w.add('frame-eeeeeeee-e');

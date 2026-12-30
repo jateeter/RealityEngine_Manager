@@ -222,6 +222,12 @@ export class InstantiationController {
     }
     if (lanes.status !== 201) {
       await this.release(f.frameId, clone!, false);
+      // 4xx replies (e.g. 409 replay "this clone already holds lanes", cell
+      // contention, or template validation) keep the legacy throw so the step
+      // stays with the engine side instead of parking the frame for its author.
+      if (lanes.status < 500) {
+        throw new Error(`lanes for ${clone!.cloneId}: ${lanes.status} ${JSON.stringify(lanes.body)}`);
+      }
       const detail = lanes.body?.error ?? JSON.stringify(lanes.body);
       const reason = `lanes for ${clone!.cloneId}: ${lanes.status} ${detail}`;
       // If lifecycle already transitioned the continuation (localAssetStorageStack#84
