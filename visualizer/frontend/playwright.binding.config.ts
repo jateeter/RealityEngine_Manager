@@ -7,7 +7,7 @@ if (!frontend || !spki) throw new Error('The live binding harness must provide f
 export default defineConfig({
   testDir: './e2e', testMatch: 'window-engine-binding.spec.ts', workers: 1, retries: 0, timeout: 120000,
   outputDir: 'output/playwright/window-binding', reporter: [['list'], ['json', { outputFile: 'output/playwright/window-binding/results.json' }]],
-  use: { baseURL: frontend, ...laneTlsUse([frontend]), trace: 'retain-on-failure', screenshot: 'only-on-failure' },
+  use: { baseURL: frontend, ...laneTlsUse([frontend, process.env.MANAGER_BINDING_FIXTURE_URL!]), trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [{ name: 'chromium-binding', use: { ...devices['Desktop Chrome'], channel: 'chrome',
     // Exact fixture public-key pin only; no global trust-store or blanket verification change.
     launchOptions: { args: [`--ignore-certificate-errors-spki-list=${spki}`] } } }],
