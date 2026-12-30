@@ -621,7 +621,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
       ro?.disconnect();
       if (host.__graph3d === graph) delete host.__graph3d;
     };
-  }, [graphData, mode, eventNodes, eventEdges]);
+  }, [graphData, mode, eventNodes, eventEdges, externalTopologyKey]);
 
   // ── Update nodes, links, and bubbles when domain filter or graph filter changes ──────────
   useEffect(() => {

@@ -14,6 +14,8 @@ import {
   fetchTooltipMachineData,
 } from '../components/MachineSequenceTooltip';
 import { useOnEngineSwitch } from '../hooks/useOnEngineSwitch';
+import { useDomainTreeVisibility } from '../hooks/useDomainTreeVisibility';
+import { DomainTreeToggleButton, DomainTreeEdgeTab } from '../components/DomainTreeToggle';
 import type {
   TooltipState,
   TooltipMachineData,
@@ -125,6 +127,8 @@ type FlatRow =
   | { node: MachineNode; depth: 1 }
   | { node: CesNode; depth: 2 };
 
+const MSV_TREE_REGION_ID = 'msv-domain-tree-region';
+
 const MachineSelectionView: React.FC = () => {
   const {
     machines,
@@ -141,8 +145,15 @@ const MachineSelectionView: React.FC = () => {
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
   const treeRef = useRef<HTMLDivElement>(null);
+  const treeRegionRef = useRef<HTMLDivElement>(null);
+  const treeToggleRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
+
+  const { isTreeVisible, toggleTree, showTree } = useDomainTreeVisibility({
+    treeRegionRef,
+    toggleRef: treeToggleRef,
+  });
 
   // ── Tooltip state ─────────────────────────────────────────────────────────
   const [tooltip,       setTooltip]       = useState<TooltipState | null>(null);
@@ -497,8 +508,14 @@ const MachineSelectionView: React.FC = () => {
 
         <div className="msv-toolbar-right">
           <div className="msv-tree-controls">
-            <button className="msv-tree-btn" onClick={expandAll}    title="Expand all domains and machines">expand all</button>
-            <button className="msv-tree-btn" onClick={collapseAll}  title="Collapse all">collapse all</button>
+            <DomainTreeToggleButton
+              ref={treeToggleRef}
+              isVisible={isTreeVisible}
+              controlsId={MSV_TREE_REGION_ID}
+              onToggle={toggleTree}
+            />
+            <button className="msv-tree-btn" onClick={expandAll}    disabled={!isTreeVisible} title="Expand all domains and machines">expand all</button>
+            <button className="msv-tree-btn" onClick={collapseAll}  disabled={!isTreeVisible} title="Collapse all">collapse all</button>
           </div>
           <div className="msv-sort-group">
             <span className="msv-sort-label">sort</span>
@@ -516,7 +533,19 @@ const MachineSelectionView: React.FC = () => {
       </div>
 
       {/* ── Tree ─────────────────────────────────────────── */}
-      <div className="msv-tree-wrapper">
+      <div className="msv-tree-stage">
+        <DomainTreeEdgeTab
+          isVisible={isTreeVisible}
+          controlsId={MSV_TREE_REGION_ID}
+          onShow={showTree}
+        />
+        <div
+          id={MSV_TREE_REGION_ID}
+          ref={treeRegionRef}
+          className={`msv-tree-wrapper${isTreeVisible ? '' : ' is-hidden'}`}
+          hidden={!isTreeVisible}
+          data-testid="msv-tree-region"
+        >
         {isLoading ? (
           <div className="msv-state">
             <span className="msv-state-text">loading machines…</span>
@@ -632,6 +661,7 @@ const MachineSelectionView: React.FC = () => {
             })}
           </div>
         )}
+        </div>
       </div>
 
       {/* ── Domain tooltip ───────────────────────────────── */}

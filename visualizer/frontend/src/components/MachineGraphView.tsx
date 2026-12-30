@@ -205,6 +205,21 @@ import type {
 
 const LAYOUT_KEY = 'machine-graph-layout';
 
+/**
+ * Rescale a node coordinate proportionally when the graph container changes
+ * size (e.g. hiding or showing the domain tree navigator, Manager#493), so
+ * domain clusters expand into reclaimed width instead of staying bunched on
+ * the left.
+ */
+export function rescaleCoordinate(
+  coord: number | undefined,
+  prevSpan: number,
+  nextSpan: number,
+): number | undefined {
+  if (coord === undefined || prevSpan <= 0 || nextSpan <= 0) return coord;
+  return (coord / prevSpan) * nextSpan;
+}
+
 function loadLayout(): Record<string, { fx: number; fy: number }> {
   try {
     const raw = localStorage.getItem(LAYOUT_KEY);
@@ -266,6 +281,7 @@ export const MachineGraphView: React.FC = () => {
   const mqttBadgeSelRef = useRef<d3.Selection<SVGGElement, MachineNode, SVGGElement, unknown> | null>(null);
   const simRef          = useRef<d3.Simulation<MachineNode & d3.SimulationNodeDatum, undefined> | null>(null);
   const zoomTransformRef  = useRef<d3.ZoomTransform | null>(null);
+  const lastInnerDimsRef  = useRef<{ innerWidth: number; innerHeight: number } | null>(null);
   const compactModeRef    = useRef(false);
 
   const [tooltip,     setTooltip]     = useState<TooltipState | null>(null);
@@ -834,6 +850,16 @@ export const MachineGraphView: React.FC = () => {
     const g      = outerG.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
     const innerWidth  = width  - margin.left - margin.right;
     const innerHeight = height - margin.top  - margin.bottom;
+    const prevInnerDims = lastInnerDimsRef.current;
+    const resized = prevInnerDims !== null && (
+      Math.abs(prevInnerDims.innerWidth - innerWidth) > 1
+      || Math.abs(prevInnerDims.innerHeight - innerHeight) > 1
+    );
+    lastInnerDimsRef.current = { innerWidth, innerHeight };
+    const rescaleX = (v: number | undefined) =>
+      resized ? rescaleCoordinate(v, prevInnerDims!.innerWidth, innerWidth) : v;
+    const rescaleY = (v: number | undefined) =>
+      resized ? rescaleCoordinate(v, prevInnerDims!.innerHeight, innerHeight) : v;
 
     // ── Pan / zoom ─────────────────────────────────────────────────────────
     // d3-drag doesn't stop mousedown propagation, so a pan would start in
@@ -856,17 +882,21 @@ export const MachineGraphView: React.FC = () => {
       });
     svg.call(zoom);
     // Restore zoom: prefer local ref (mid-session pan), then store (cross-mount).
+    // On a container resize (e.g. hiding/showing the domain tree), re-fit to the
+    // new bounds rather than keeping the prior viewport offset (#493).
     const storedZoom = useVisualizerStore.getState().graphZoomState;
     const restoreTransform = zoomTransformRef.current
       ?? (storedZoom ? d3.zoomIdentity.translate(storedZoom.x, storedZoom.y).scale(storedZoom.k) : null);
-    if (restoreTransform) {
+    if (!resized && restoreTransform) {
       svg.call(zoom.transform, restoreTransform);
       zoomTransformRef.current = restoreTransform;
     }
 
     // Restore saved positions before starting simulation. A node already on
     // screen keeps where the last layout left it, so a refetch after a load
-    // adds the new machines without scattering the rest (#307).
+    // adds the new machines without scattering the rest (#307). On container
+    // resize (#493), scale prior positions proportionally with innerWidth/Height
+    // so domain anchors expand across the full panel instead of bunching left.
     const savedLayout = loadLayout();
     const previous = new Map((simNodesRef.current as Array<{ id: string; x?: number; y?: number }>)
       .map(n => [n.id, n]));
@@ -876,13 +906,15 @@ export const MachineGraphView: React.FC = () => {
       const prev = previous.get(n.id);
       const domain = classifyMachine(n).domain;
       const anchor = DOMAINS[domain ?? 'general'].anchor;
+      const fx = saved?.fx !== undefined ? (rescaleX(saved.fx) ?? null) : null;
+      const fy = saved?.fy !== undefined ? (rescaleY(saved.fy) ?? null) : null;
       return Object.assign({}, n, {
         domain,
         role: getNodeRole(n),
-        x:  saved?.fx ?? prev?.x ?? (anchor.x * innerWidth  + (Math.random() - 0.5) * spread),
-        y:  saved?.fy ?? prev?.y ?? (anchor.y * innerHeight + (Math.random() - 0.5) * spread),
-        fx: saved?.fx ?? null,
-        fy: saved?.fy ?? null,
+        x:  fx ?? rescaleX(prev?.x) ?? (anchor.x * innerWidth  + (Math.random() - 0.5) * spread),
+        y:  fy ?? rescaleY(prev?.y) ?? (anchor.y * innerHeight + (Math.random() - 0.5) * spread),
+        fx,
+        fy,
       });
     }) as (MachineNode & d3.SimulationNodeDatum)[];
 
@@ -974,6 +1006,8 @@ export const MachineGraphView: React.FC = () => {
       const saved = savedLayout[nodeId];
       const prev = previous.get(nodeId);
       const yFrac = (idx + 1) / (a2aEntries.length + 1);
+      const fx = saved?.fx !== undefined ? (rescaleX(saved.fx) ?? null) : null;
+      const fy = saved?.fy !== undefined ? (rescaleY(saved.fy) ?? null) : null;
       const a2aNode = Object.assign(
         {} as MachineNode & d3.SimulationNodeDatum,
         {
@@ -984,10 +1018,10 @@ export const MachineGraphView: React.FC = () => {
           outputMapping: { offset: 0, length: 0 },
           metadata:      meta,
           role:          'a2a-agent' as const,
-          x:  saved?.fx ?? prev?.x ?? (innerWidth * 0.96),
-          y:  saved?.fy ?? prev?.y ?? (innerHeight * (0.18 + yFrac * 0.56)),
-          fx: saved?.fx ?? null,
-          fy: saved?.fy ?? null,
+          x:  fx ?? rescaleX(prev?.x) ?? (innerWidth * 0.96),
+          y:  fy ?? rescaleY(prev?.y) ?? (innerHeight * (0.18 + yFrac * 0.56)),
+          fx,
+          fy,
         },
       );
       simNodes.push(a2aNode);
@@ -997,6 +1031,8 @@ export const MachineGraphView: React.FC = () => {
     if (ext.mcpGateway) {
       const saved = savedLayout[MCP_GATEWAY_NODE_ID];
       const prev = previous.get(MCP_GATEWAY_NODE_ID);
+      const fx = saved?.fx !== undefined ? (rescaleX(saved.fx) ?? null) : null;
+      const fy = saved?.fy !== undefined ? (rescaleY(saved.fy) ?? null) : null;
       const mcpNode = Object.assign(
         {} as MachineNode & d3.SimulationNodeDatum,
         {
@@ -1007,10 +1043,10 @@ export const MachineGraphView: React.FC = () => {
           outputMapping: { offset: 0, length: 0 },
           metadata:      ext.mcpGateway,
           role:          'mcp-gateway' as const,
-          x:  saved?.fx ?? prev?.x ?? (innerWidth * 1.06),
-          y:  saved?.fy ?? prev?.y ?? (innerHeight * 0.50),
-          fx: saved?.fx ?? null,
-          fy: saved?.fy ?? null,
+          x:  fx ?? rescaleX(prev?.x) ?? (innerWidth * 1.06),
+          y:  fy ?? rescaleY(prev?.y) ?? (innerHeight * 0.50),
+          fx,
+          fy,
         },
       );
       simNodes.push(mcpNode);
@@ -1881,10 +1917,46 @@ export const MachineGraphView: React.FC = () => {
     // ── Simulation tick ────────────────────────────────────────────────────
     // CARD_PAD offsets arrow endpoints to the node edge (card or circle).
     const CARD_PAD = compact ? COMPACT_R + 8 : 84;
-    // Auto-fit: on first load (no saved zoom), zoom to show all nodes once
-    // the simulation has settled enough that positions are stable.
-    const shouldAutoFit = !zoomTransformRef.current;
+    // Auto-fit: on first load (no saved zoom) or container resize (#493), zoom
+    // to show all nodes cleanly across the full panel width.
+    const shouldAutoFit = !zoomTransformRef.current || resized;
     let autoFitDone = false;
+
+    const applyFitToBounds = () => {
+      if (simNodes.length === 0) return;
+      const xs = simNodes.map(n => n.x ?? 0);
+      const ys = simNodes.map(n => n.y ?? 0);
+      const halfW = compact ? COMPACT_R : 80;
+      const halfH = compact ? COMPACT_R : 50;
+      const fitPad = 48;
+      const minX = Math.min(...xs) - halfW - fitPad;
+      const maxX = Math.max(...xs) + halfW + fitPad;
+      const minY = Math.min(...ys) - halfH - fitPad;
+      const maxY = Math.max(...ys) + halfH + fitPad;
+      const graphW = Math.max(1, maxX - minX);
+      const graphH = Math.max(1, maxY - minY);
+      const s = Math.min(
+        width  / graphW,
+        height / graphH,
+        compact ? 1.0 : 0.85,
+      );
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const fitTx = width  / 2 - s * (margin.left + cx);
+      const fitTy = height / 2 - s * (margin.top  + cy);
+      svg.call(zoom.transform, d3.zoomIdentity.translate(fitTx, fitTy).scale(s));
+
+      // Pin all nodes at their settled positions so the layout is preserved
+      // across view switches (nodes load from savedLayout as fx/fy next mount).
+      for (const n of simNodes) { n.fx = n.x ?? null; n.fy = n.y ?? null; }
+      saveLayout(simNodes);
+
+      // Persist zoom to store — survives unmount/remount across view switches.
+      useVisualizerStore.getState().setGraphZoomState({ k: s, x: fitTx, y: fitTy });
+
+      // Reveal the graph.
+      setIsReady(true);
+    };
 
     simulation.on('tick', () => {
       drawHulls();
@@ -1905,42 +1977,9 @@ export const MachineGraphView: React.FC = () => {
 
       node.attr('transform', (d: any) => `translate(${d.x},${d.y})`);
 
-      if (!autoFitDone && shouldAutoFit && simulation.alpha() < 0.05) {
+      if (!autoFitDone && shouldAutoFit && (resized || simulation.alpha() < 0.05)) {
         autoFitDone = true;
-
-        // Compute fit-to-bounds
-        const xs = simNodes.map(n => n.x ?? 0);
-        const ys = simNodes.map(n => n.y ?? 0);
-        const halfW = compact ? COMPACT_R : 80;
-        const halfH = compact ? COMPACT_R : 50;
-        const fitPad = 48;
-        const minX = Math.min(...xs) - halfW - fitPad;
-        const maxX = Math.max(...xs) + halfW + fitPad;
-        const minY = Math.min(...ys) - halfH - fitPad;
-        const maxY = Math.max(...ys) + halfH + fitPad;
-        const graphW = maxX - minX;
-        const graphH = maxY - minY;
-        const s = Math.min(
-          width  / graphW,
-          height / graphH,
-          compact ? 1.0 : 0.85,
-        );
-        const cx = (minX + maxX) / 2;
-        const cy = (minY + maxY) / 2;
-        const fitTx = width  / 2 - s * (margin.left + cx);
-        const fitTy = height / 2 - s * (margin.top  + cy);
-        svg.call(zoom.transform, d3.zoomIdentity.translate(fitTx, fitTy).scale(s));
-
-        // Pin all nodes at their settled positions so the layout is preserved
-        // across view switches (nodes load from savedLayout as fx/fy next mount).
-        for (const n of simNodes) { n.fx = n.x ?? null; n.fy = n.y ?? null; }
-        saveLayout(simNodes);
-
-        // Persist zoom to store — survives unmount/remount across view switches.
-        useVisualizerStore.getState().setGraphZoomState({ k: s, x: fitTx, y: fitTy });
-
-        // Reveal the graph.
-        setIsReady(true);
+        applyFitToBounds();
       }
     });
 
