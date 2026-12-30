@@ -1,3 +1,5 @@
+import { instanceWindowUrl } from '../windowBinding';
+import { boundFetch } from '../windowBinding';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { EngineInstance } from '../types';
@@ -66,7 +68,7 @@ function StatusDot({ proxyPath }: { proxyPath: string }) {
     let cancelled = false;
     const check = async () => {
       try {
-        const res = await fetch(proxyPath, { signal: AbortSignal.timeout(3000) });
+        const res = await boundFetch(proxyPath, { signal: AbortSignal.timeout(3000) });
         if (!cancelled) setHealthy(res.ok);
       } catch {
         if (!cancelled) setHealthy(false);
@@ -96,7 +98,7 @@ function ClockLine({ id }: { id: string }) {
     let cancelled = false;
     const read = async () => {
       try {
-        const res = await fetch(`/api/engine/${encodeURIComponent(id)}/clock`, { signal: AbortSignal.timeout(4000) });
+        const res = await boundFetch(`/api/engine/${encodeURIComponent(id)}/clock`, { signal: AbortSignal.timeout(4000) });
         if (!cancelled) setClocks(res.ok ? await res.json() as InstanceClocks : null);
       } catch {
         if (!cancelled) setClocks(null);
@@ -121,7 +123,7 @@ interface Props {
 
 export function EngineSwitcher({ onSwitch }: Props) {
   const [instances, setInstances] = useState<EngineInstance[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const activeId = useVisualizerStore(s => s.activeEngineId);
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -131,9 +133,9 @@ export function EngineSwitcher({ onSwitch }: Props) {
     try {
       const reg = await api.getEngines();
       setInstances(reg.instances);
-      setActiveId(reg.activeId);
-      // The machine selection is kept per instance (#390).
-      setActiveEngineId(reg.activeId ?? null);
+      if (useVisualizerStore.getState().activeEngineId === null && reg.instances.length) {
+        setActiveEngineId(reg.instances[0].id);
+      }
     } catch { /* backend offline */ }
   };
 
@@ -156,9 +158,9 @@ export function EngineSwitcher({ onSwitch }: Props) {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  if (instances.length === 0) return null;
+  if (instances.length === 0 && activeId === null) return null;
 
-  const active = instances.find(i => i.id === activeId) ?? instances[0];
+  const active = instances.find(i => i.id === activeId);
 
   const handleSelect = async (inst: EngineInstance) => {
     if (switching) return;
@@ -178,11 +180,8 @@ export function EngineSwitcher({ onSwitch }: Props) {
     setSwitching(true);
     setOpen(false);
     try {
-      await api.setActiveEngine(inst.id);
-      setActiveId(inst.id);
       // Before the event: views refetch on it and read the new engine's selection.
       setActiveEngineId(inst.id);
-      window.dispatchEvent(new CustomEvent('re:engine-switched', { detail: { id: inst.id } }));
       onSwitch?.(inst);
     } catch (e) {
       console.error('Engine switch failed', e);
@@ -205,9 +204,9 @@ export function EngineSwitcher({ onSwitch }: Props) {
           opacity: switching ? 0.7 : 1,
         }}
       >
-        <StatusDot proxyPath={`/api/engine/${active.id}/health`} />
-        {active.id}
-        {runtimeBadge(active.runtime)}
+        <StatusDot proxyPath={`/api/engine/${encodeURIComponent(activeId ?? 'unbound')}/health`} />
+        {activeId ?? 'unbound'}
+        {active ? runtimeBadge(active.runtime) : <span>unavailable</span>}
         <span style={{ marginLeft: 4, opacity: 0.7, fontSize: '0.7rem' }}>▾</span>
       </button>
 
@@ -234,8 +233,8 @@ export function EngineSwitcher({ onSwitch }: Props) {
             const isActive = inst.id === activeId;
             const selectable = isSelectable(inst);
             return (
+              <div key={inst.id}>
               <button
-                key={inst.id}
                 data-testid={`engine-row-${inst.id}`}
                 onClick={() => { void handleSelect(inst); }}
                 disabled={!selectable && !isActive}
@@ -272,6 +271,9 @@ export function EngineSwitcher({ onSwitch }: Props) {
                 </div>
                 <ClockLine id={inst.id} />
               </button>
+              <a href={instanceWindowUrl(inst.id)} target="_blank" rel="noopener noreferrer"
+                data-testid={`engine-new-window-${inst.id}`} style={{ display: 'block', padding: '2px 12px 8px', color: '#9bc' }}>Open in new window</a>
+              </div>
             );
           })}
         </div>

@@ -6,7 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import * as http from 'http';
 import * as https from 'https';
 import {
-  RE_INSTANCE_HEADER, resolveBinding, runBound, boundInstance,
+  RE_INSTANCE_HEADER, resolveBinding, runBound, boundInstance, isRunningInstance,
   bindingScope as computeScope, scopedKey as toScopedKey, unscope,
 } from './engineBinding.js';
 import { readFileSync, existsSync } from 'fs';
@@ -15,7 +15,8 @@ import { fileURLToPath } from 'url';
 import { auditMiddleware, loadAuditConfig, logAuditEvent } from './auditLogger.js';
 import { scanCorpus, resolveSelection, loadMachines, internableEngineIds } from './corpus.js';
 import { RateLimitRegistry, RATE_WINDOW_MS } from './rateLimit.js';
-import { parseStepFrame } from './reStepStream.js';
+import { InstanceStreams } from './instanceStreams.js';
+import { openInstanceStepStream } from './instanceStepStream.js';
 import { mountInstantiation, instantiationConfig } from './instantiation/http.js';
 import { mountKlinePanel } from './klines/http.js';
 import { VerificationPolicyStore, mountAauthVerificationPolicy, policyFromEnv, verifiersFromEnv } from './aauth/verificationPolicy.js';
@@ -84,6 +85,7 @@ let engineInstances: EngineInstance[] = [];
 // OpenClaw gateway for the localAI panel (#298).
 let registryServices: Record<string, { url?: string }> = {};
 let activeEngineId: string | null = null;
+let streamHub: InstanceStreams | undefined;
 
 // ── Per-request engine binding ────────────────────────────────────────────────
 //
@@ -153,11 +155,10 @@ async function syncRegistry(): Promise<void> {
     const res = await axios.get(RE_REGISTRY_URL, { timeout: 3000 });
     const data = res.data as { instances?: EngineInstance[]; services?: Record<string, { url?: string }> };
     if (data.services && typeof data.services === 'object') registryServices = data.services;
-    const fresh = data.instances ?? [];
-    // Only replace the known-good list when the registry returns at least one
-    // instance.  An empty response is treated as a transient outage so stale
-    // URLs continue to be served rather than dropping all proxying.
-    if (fresh.length === 0) return;
+    // An authoritative empty instance registry means deregistered, not outage.
+    if (!Array.isArray(data.instances)) return;
+    const fresh = data.instances;
+    const changed = JSON.stringify(engineInstances) !== JSON.stringify(fresh);
     engineInstances = fresh;
     if (!activeEngineId && engineInstances.length > 0) {
       activeEngineId = engineInstances[0].id;
@@ -166,6 +167,8 @@ async function syncRegistry(): Promise<void> {
     if (activeEngineId && !engineInstances.find(i => i.id === activeEngineId)) {
       activeEngineId = engineInstances.length > 0 ? engineInstances[0].id : null;
     }
+    streamHub?.refresh();
+    if (changed) streamHub?.broadcast({ type: 'engines-changed' });
   } catch {
     // Registry offline — keep last known list; don't break existing proxying
   }
@@ -207,30 +210,20 @@ app.use(express.json({ limit: '10mb' }));
 // that binding. Registered before the routes so every handler — and every
 // cache read and write they make — sees the same engine for the whole request.
 app.use((req: Request, res: Response, next: NextFunction): void => {
-  const raw = req.headers[RE_INSTANCE_HEADER];
-  const id = Array.isArray(raw) ? raw[0] : raw;
-
-  if (!id) { next(); return; }
-
-  if (!isValidId(id)) {
-    res.status(400).json({ error: `Invalid ${RE_INSTANCE_HEADER} header` });
+  // Universe inventory and explicitly addressed health probes must remain usable
+  // even when this window's selected instance has stopped or disappeared.
+  if (req.path === '/api/engines' || req.path === '/api/engines/active' || req.path === '/api/engine-streams' || req.path === '/api/manager/capabilities'
+      || /^\/api\/engine\/[^/]+\/(health|clock)$/.test(req.path)) { next(); return; }
+  const result = resolveBinding(req.headers[RE_INSTANCE_HEADER], engineInstances);
+  if (result.kind === 'unbound') { next(); return; }
+  if (result.kind === 'invalid') { res.status(400).json({ error: `Invalid ${RE_INSTANCE_HEADER} header` }); return; }
+  if (result.kind === 'unknown') {
+    const stopped = engineInstances.find(i => i.id === result.id);
+    res.status(stopped ? 503 : 404).json({ error: `Engine instance '${result.id}' is unavailable`, instanceId: result.id, available: result.available });
     return;
   }
-
-  const inst = engineInstances.find(i => i.id === id);
-  if (!inst) {
-    // Named but not running. Answering from the active engine would be the
-    // cross-talk this whole mechanism exists to prevent: the caller addressed
-    // a specific engine, and silently substituting another makes the mismatch
-    // invisible at the call site and downstream.
-    res.status(404).json({
-      error: `Engine instance '${id}' is not registered`,
-      available: engineInstances.map(i => i.id),
-    });
-    return;
-  }
-
-  runBound({ id: inst.id, re_url: inst.re_url, pe_url: inst.pe_url }, next);
+  res.locals.engineInstance = result.binding.id;
+  runBound(result.binding, next);
 });
 
 // Lane TLS (RealityEngine_CI#668, #327). The browser calls this backend
@@ -355,126 +348,31 @@ const HEARTBEAT_INTERVAL = 30000;
 wss.on('connection', (ws: WebSocket, req) => {
   const origin = (req as any).headers?.origin as string | undefined;
   if (origin && !ALLOWED_ORIGINS.includes(origin)) { ws.close(4001, 'Unauthorized'); return; }
+  const id = new URL(req.url ?? '/ws', 'https://manager.invalid').searchParams.get('instance');
+  if (id !== null && !isValidId(id)) { ws.close(4002, 'Invalid instance'); return; }
   clients.add(ws);
+  streamHub!.attach(ws, id);
   ws.on('pong', () => { pendingPong.delete(ws); });
-  ws.on('close', () => { pendingPong.delete(ws); clients.delete(ws); });
-  ws.on('error', () => { pendingPong.delete(ws); clients.delete(ws); });
+  ws.on('close', () => { pendingPong.delete(ws); clients.delete(ws); streamHub?.detach(ws); });
+  ws.on('error', () => { pendingPong.delete(ws); clients.delete(ws); streamHub?.detach(ws); });
 });
 
 const heartbeatInterval = setInterval(() => {
-  for (const ws of pendingPong) { clients.delete(ws); ws.terminate(); }
+  for (const ws of pendingPong) { clients.delete(ws); streamHub?.detach(ws); ws.terminate(); }
   pendingPong.clear();
   for (const ws of clients) { pendingPong.add(ws); ws.ping(); }
 }, HEARTBEAT_INTERVAL);
 
-function broadcast(data: any): void {
-  const message = JSON.stringify(data);
-  clients.forEach((client) => { if (client.readyState === 1) client.send(message); });
-}
+streamHub = new InstanceStreams((requested) => {
+  const id = requested ?? activeEngineId ?? engineInstances[0]?.id;
+  const instance = engineInstances.find(i => i.id === id && isRunningInstance(i));
+  return instance ? { id: instance.id, re_url: instance.re_url } : null;
+}, openInstanceStepStream);
 
-// ── RE SSE step stream — fan out to browser WS clients ───────────────────────
-let reconnectTimer: NodeJS.Timeout | null = null;
+app.get('/api/manager/capabilities', (_req, res) => res.json({ instanceBinding: 'window-v1', streams: 'reference-counted-v1', routingHeader: 'X-RE-Instance' }));
 
-// Exactly one RE step stream at a time: the active engine's (#250). An engine
-// switch used to open a second subscription without closing the first, and the
-// engines' 15 s keepalives meant the old one never stalled out — so after a
-// switch the browser received every previously selected engine's steps,
-// interleaved, and the CES graphs painted one engine's activity over another's.
-// `reStreamGen` identifies the current connection; callbacks of a superseded one
-// neither broadcast nor reconnect.
-let reStream: { req: http.ClientRequest; stallCheck: NodeJS.Timeout | null } | null = null;
-let reStreamGen = 0;
-
-function closeREStream(): void {
-  if (!reStream) return;
-  const { req, stallCheck } = reStream;
-  reStream = null;
-  if (stallCheck) clearInterval(stallCheck);
-  req.destroy();
-}
-
-function scheduleReconnect(reason: string, delayMs: number): void {
-  if (reconnectTimer) return;
-  console.warn(`[SSE] ${reason}, reconnecting in ${Math.round(delayMs / 1000)} s`);
-  reconnectTimer = setTimeout(() => { reconnectTimer = null; connectToREStream(); }, delayMs);
-}
-
-function connectToREStream(): void {
-  closeREStream();
-  const gen = ++reStreamGen;
-  const isCurrent = () => gen === reStreamGen;
-  const engineId = activeEngineId ?? engineInstances[0]?.id ?? null;
-  const reUrl = new URL(`${activeReUrl()}/api/engine/stream`);
-  const transport = reUrl.protocol === 'https:' ? https : http;
-  const caPath = process.env.NODE_EXTRA_CA_CERTS;
-
-  const req = transport.get(
-    {
-      hostname: reUrl.hostname,
-      port: reUrl.port ? parseInt(reUrl.port, 10) : (reUrl.protocol === 'https:' ? 443 : 80),
-      path: reUrl.pathname,
-      headers: { Accept: 'text/event-stream', 'Cache-Control': 'no-cache' },
-      timeout: 0,
-      ...(agentFor(reUrl)
-        ? { agent: agentFor(reUrl) }
-        : reUrl.protocol === 'https:' && caPath && existsSync(caPath) ? { ca: readFileSync(caPath) } : {}),
-    },
-    (res) => {
-      if (!isCurrent()) { res.resume(); return; }
-      if (res.statusCode !== 200) {
-        res.resume();
-        scheduleReconnect(`RE stream returned ${res.statusCode}`, 3000);
-        return;
-      }
-      console.log(`[SSE] Connected to RE step stream (${engineId ?? 'default'})`);
-      let lastByteAt = Date.now();
-      const stallCheck = setInterval(() => {
-        if (Date.now() - lastByteAt > 45_000) { clearInterval(stallCheck); req.destroy(new Error('stalled')); }
-      }, 15_000);
-      if (reStream) reStream.stallCheck = stallCheck;
-
-      let buf = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk: string) => {
-        lastByteAt = Date.now();
-        buf += chunk;
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!isCurrent()) return;
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trimStart();
-          if (!payload) continue;
-          // The envelope LSP sends and the bare step C++ and Scala send (#250).
-          const step = parseStepFrame(payload);
-          if (!step) continue;
-          broadcast({
-            type: 'perceptual-simulation-stepped',
-            step,
-            engineId,
-            data: { activeMachineIds: Object.keys(step.machineResults ?? {}) },
-            timestamp: Date.now(),
-          });
-        }
-      });
-      res.on('end', () => {
-        clearInterval(stallCheck);
-        if (isCurrent()) scheduleReconnect('RE stream closed', 2000);
-      });
-      res.on('error', (e: Error) => {
-        clearInterval(stallCheck);
-        if (isCurrent()) scheduleReconnect(`RE stream error: ${e.message}`, 2000);
-      });
-    }
-  );
-
-  reStream = { req, stallCheck: null };
-  req.setTimeout(0);
-  req.on('error', (e: Error) => {
-    if (isCurrent()) scheduleReconnect(`RE connection failed: ${e.message}`, 3000);
-  });
-  req.end();
-}
+// Diagnostics expose reference counts, not engine data or transport credentials.
+app.get('/api/engine-streams', (_req, res) => res.json({ streams: streamHub!.snapshot() }));
 
 // ── Generic read proxy helper ─────────────────────────────────────────────────
 
@@ -539,10 +437,8 @@ app.post('/api/engines/active', (req: Request, res: Response) => {
   if (!inst) { res.status(404).json({ error: `Instance '${id}' not found` }); return; }
   activeEngineId = id;
   invalidateMachines();
-  // Reconnect SSE stream to the new active RE instance
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = null;
-  connectToREStream();
+  // Only legacy unbound sockets follow the backend default.
+  streamHub!.refresh();
   console.log(`[engines] active instance switched to: ${id} (${inst.re_url})`);
   res.json({ activeId: activeEngineId, re_url: inst.re_url, pe_url: inst.pe_url });
 });
@@ -610,6 +506,7 @@ app.get('/api/runtime/metrics',               (req, res) => proxyGet(req, res, a
 app.get('/api/runtime/vector-space',          (req, res) => proxyGet(req, res, activeReUrl(), '/api/runtime/vector-space',          're:rvspace',  'getVectorSpace'));
 app.get('/api/runtime/storage-footprint',     (req, res) => proxyGet(req, res, activeReUrl(), '/api/runtime/storage-footprint',     null,          'getStorageFootprint'));
 app.get('/api/perceptual-simulation/state',   (req, res) => proxyGet(req, res, activeReUrl(), '/api/perceptual-simulation/state',   're:simstate', 'getSimState'));
+app.post('/api/perceptual-simulation/step', (req, res) => proxyPost(req, res, activeReUrl(), '/api/perceptual-simulation/step', 'scopedReStep', 're:'));
 app.get('/api/perceptual-simulation/history', (req, res) => proxyGet(req, res, activeReUrl(), '/api/perceptual-simulation/history', null,          'getSimHistory'));
 app.get('/api/config',                        (req, res) => proxyGet(req, res, activeReUrl(), '/api/config',                        're:config',   'getConfig'));
 app.get('/api/governance/route',              (req, res) => proxyGet(req, res, activeReUrl(), '/api/governance/route',              null,          'getGovernanceRoute'));
@@ -1236,7 +1133,7 @@ mountLocalAiPanel(app, () => registryServices);
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
-server.listen(PORT, () => {
+server.listen({ port: PORT, ...(process.env['VIZ_BIND_HOST'] ? { host: process.env['VIZ_BIND_HOST'] } : {}) }, () => {
   const protocol   = lane || tlsEnabled ? 'https' : 'http';
   const wsProtocol = lane || tlsEnabled ? 'wss'   : 'ws';
   if (lane) console.log(startupLine(PORT, 'optional'));
@@ -1250,8 +1147,8 @@ server.listen(PORT, () => {
     audit_level:   auditConfig.level,
     port:          PORT,
   });
-  connectToREStream();
+  streamHub!.refresh();
 });
 
-process.on('SIGTERM', () => { clearInterval(heartbeatInterval); server.close(() => process.exit(0)); });
-process.on('SIGINT',  () => { clearInterval(heartbeatInterval); server.close(() => process.exit(0)); });
+process.on('SIGTERM', () => { clearInterval(heartbeatInterval); streamHub?.close(); for (const ws of clients) ws.terminate(); server.close(() => process.exit(0)); });
+process.on('SIGINT',  () => { clearInterval(heartbeatInterval); streamHub?.close(); for (const ws of clients) ws.terminate(); server.close(() => process.exit(0)); });

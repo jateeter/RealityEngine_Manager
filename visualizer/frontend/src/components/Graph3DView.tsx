@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 /**
  * Graph3DView - 3D force-directed graph visualization using Three.js
  *
@@ -501,7 +502,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
   const fetchGraphData = useCallback(async () => {
     if (mode !== 'machines') return;
     try {
-      const response = await fetch('/api/machine-graph');
+      const response = await boundFetch('/api/machine-graph');
       if (!response.ok) {
         setError(`Failed to load machine graph (HTTP ${response.status})`);
         return;

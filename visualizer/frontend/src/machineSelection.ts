@@ -84,3 +84,16 @@ export function saveSelections(selections: MachineSelections, storage: Pick<Stor
     // Private mode or a full quota: the selection still holds for this session.
   }
 }
+
+/** One key per instance avoids read/modify/write races between browser windows. */
+export function loadEngineSelection(id: string | null): SelectedMachine[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(`${MACHINE_SELECTION_STORAGE_KEY}:${encodeURIComponent(id ?? NO_ENGINE)}`);
+    if (!raw) return loadSelections()[id ?? NO_ENGINE] ?? [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(x => x && typeof x.id === 'string').map(x => ({ id: x.id, name: typeof x.name === 'string' ? x.name : x.id })) : [];
+  } catch { return []; }
+}
+export function saveEngineSelection(id: string | null, machines: SelectedMachine[]): void {
+  try { globalThis.localStorage?.setItem(`${MACHINE_SELECTION_STORAGE_KEY}:${encodeURIComponent(id ?? NO_ENGINE)}`, JSON.stringify(machines)); } catch { /* quota */ }
+}

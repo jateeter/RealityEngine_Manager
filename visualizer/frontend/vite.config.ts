@@ -20,7 +20,8 @@ const lane = env('RE_TLS_CERT') && env('RE_TLS_KEY') && env('RE_TLS_CA')
 const profile = { minVersion: 'TLSv1.3' as const, maxVersion: 'TLSv1.3' as const,
   ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' };
 const backendAgent = lane ? new Agent({ ...profile, ca: lane.ca, keepAlive: true }) : undefined;
-const backend = lane ? 'https://localhost:3001' : 'http://localhost:3001';
+const backend = process.env.VIZ_BACKEND_URL || (lane ? 'https://localhost:3001' : 'http://localhost:3001');
+if (lane && new URL(backend).protocol !== 'https:') throw new Error('The TLS lane requires an HTTPS Manager backend');
 
 export default defineConfig({
   plugins: [react()],
@@ -28,7 +29,7 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
-    port: 5173,
+    port: Number(process.env.VIZ_FRONTEND_PORT || 5173),
     // IPv4 loopback, not Vite's default `localhost`, which binds [::1] only on
     // macOS: Docker Desktop forwards host.docker.internal to the Mac's
     // 127.0.0.1, so a container (the OpenClaw browser sidecar) can open the UI
@@ -48,7 +49,7 @@ export default defineConfig({
         ...(backendAgent ? { secure: true, agent: backendAgent } : {})
       },
       '/ws': {
-        target: lane ? 'wss://localhost:3001' : 'ws://localhost:3001',
+        target: backend.replace(/^http/, 'ws'),
         ws: true,
         changeOrigin: true,
         ...(backendAgent ? { secure: true, agent: backendAgent } : {})

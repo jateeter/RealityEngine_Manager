@@ -1,3 +1,5 @@
+import { engineStorageKey } from '../windowBinding';
+import { boundFetch } from '../windowBinding';
 /**
  * MachineGraphView - Visualization of machines as computational nodes
  *
@@ -220,21 +222,21 @@ export function rescaleCoordinate(
   return (coord / prevSpan) * nextSpan;
 }
 
-function loadLayout(): Record<string, { fx: number; fy: number }> {
+function loadLayout(key: string): Record<string, { fx: number; fy: number }> {
   try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
+    const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : {};
   } catch { return {}; }
 }
 
-function saveLayout(nodes: d3.SimulationNodeDatum[]): void {
+function saveLayout(nodes: d3.SimulationNodeDatum[], key: string): void {
   const layout: Record<string, { fx: number; fy: number }> = {};
   for (const n of nodes as any[]) {
     if (n.fx != null && n.fy != null) {
       layout[n.id] = { fx: n.fx, fy: n.fy };
     }
   }
-  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* ignore */ }
+  try { localStorage.setItem(key, JSON.stringify(layout)); } catch { /* ignore */ }
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +301,8 @@ export const MachineGraphView: React.FC = () => {
   const [pendingAsksCount, setPendingAsksCount] = useState(0);
 
   // Nothing collected from the previous engine survives a switch (#250).
+  const layoutEngineId = useVisualizerStore(state => state.activeEngineId);
+  const layoutKey = engineStorageKey(LAYOUT_KEY, layoutEngineId);
   const activeEngineRef = useOnEngineSwitch(() => {
     tooltipCacheRef.current.clear();
     setTooltip(null);
@@ -367,7 +371,7 @@ export const MachineGraphView: React.FC = () => {
     let cancelled = false;
     const load = async () => {
       try {
-        const r = await fetch('/api/pe/sources');
+        const r = await boundFetch('/api/pe/sources');
         if (!r.ok) return;
         const j = await r.json();
         if (cancelled) return;
@@ -400,7 +404,7 @@ export const MachineGraphView: React.FC = () => {
   // (saved zoom + saved positions) we reveal immediately.
   const [isReady, setIsReady] = useState(() => {
     const { graphZoomState } = useVisualizerStore.getState();
-    return graphZoomState !== null && Object.keys(loadLayout()).length > 0;
+    return graphZoomState !== null && Object.keys(loadLayout(layoutKey)).length > 0;
   });
 
   const ws               = useVisualizerStore(state => state.ws);
@@ -430,7 +434,7 @@ export const MachineGraphView: React.FC = () => {
 
   // ── MQTT machine IDs fetch ─────────────────────────────────────────────────
   useEffect(() => {
-    fetch('/api/pe/mqtt/mappings')
+    boundFetch('/api/pe/mqtt/mappings')
       .then(r => r.ok ? r.json() : null)
       .then((data: any) => {
         if (!data) return;
@@ -449,7 +453,7 @@ export const MachineGraphView: React.FC = () => {
 
   useEffect(() => {
     const handler = () => {
-      fetch('/api/pe/mqtt/mappings')
+      boundFetch('/api/pe/mqtt/mappings')
         .then(r => r.ok ? r.json() : null)
         .then((data: any) => {
           if (!data) return;
@@ -470,7 +474,7 @@ export const MachineGraphView: React.FC = () => {
   // ── Data fetch ─────────────────────────────────────────────────────────────
   const fetchGraphData = useCallback(async () => {
     try {
-      const response = await fetch('/api/machine-graph');
+      const response = await boundFetch('/api/machine-graph');
       if (!response.ok) {
         setError(`Failed to load machine graph (HTTP ${response.status})`);
         return;
@@ -540,12 +544,12 @@ export const MachineGraphView: React.FC = () => {
 
   // ── Reset layout ───────────────────────────────────────────────────────────
   const handleResetLayout = useCallback(() => {
-    try { localStorage.removeItem(LAYOUT_KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(layoutKey); } catch { /* ignore */ }
     zoomTransformRef.current = null;
     setGraphZoomState(null);
     setIsReady(false);
     setLayoutEpoch(e => e + 1);
-  }, [setGraphZoomState]);
+  }, [setGraphZoomState, layoutKey]);
 
   // ── Tooltip data fetch ─────────────────────────────────────────────────────
   const showTooltip = useCallback((id: string, name: string, x: number, y: number) => {
@@ -897,7 +901,7 @@ export const MachineGraphView: React.FC = () => {
     // adds the new machines without scattering the rest (#307). On container
     // resize (#493), scale prior positions proportionally with innerWidth/Height
     // so domain anchors expand across the full panel instead of bunching left.
-    const savedLayout = loadLayout();
+    const savedLayout = loadLayout(layoutKey);
     const previous = new Map((simNodesRef.current as Array<{ id: string; x?: number; y?: number }>)
       .map(n => [n.id, n]));
     const spread = compact ? 60 : 160;
@@ -1283,7 +1287,7 @@ export const MachineGraphView: React.FC = () => {
       })
       .on('end', (event) => {
         if (!event.active) simulation.alphaTarget(0);
-        saveLayout(simNodes);
+        saveLayout(simNodes, layoutKey);
       });
 
     const drawHulls = () => {
@@ -1845,7 +1849,7 @@ export const MachineGraphView: React.FC = () => {
         if (!event.active) simulation.alphaTarget(0);
         d.fx = d.x ?? d.fx;
         d.fy = d.y ?? d.fy;
-        saveLayout(simNodes);
+        saveLayout(simNodes, layoutKey);
       });
 
     node.call(drag as any);
@@ -1949,7 +1953,7 @@ export const MachineGraphView: React.FC = () => {
       // Pin all nodes at their settled positions so the layout is preserved
       // across view switches (nodes load from savedLayout as fx/fy next mount).
       for (const n of simNodes) { n.fx = n.x ?? null; n.fy = n.y ?? null; }
-      saveLayout(simNodes);
+      saveLayout(simNodes, layoutKey);
 
       // Persist zoom to store — survives unmount/remount across view switches.
       useVisualizerStore.getState().setGraphZoomState({ k: s, x: fitTx, y: fitTy });

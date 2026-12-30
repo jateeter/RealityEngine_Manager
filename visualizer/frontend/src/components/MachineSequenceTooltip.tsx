@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 /**
  * MachineSequenceTooltip — shared per-machine CES (Critical Event Sequence)
  * tooltip subsystem.
@@ -93,7 +94,7 @@ async function fetchTooltipMachineData(id: string, fallbackName: string): Promis
   const failed = (error: string): TooltipMachineData =>
     ({ id, name: fallbackName, description: '', sequences: [], error });
   try {
-    const res = await fetch(`/api/machines/${encodeURIComponent(id)}/export`);
+    const res = await boundFetch(`/api/machines/${encodeURIComponent(id)}/export`);
     let json: any = null;
     try { json = await res.json(); } catch { /* fall through to the status */ }
     if (!res.ok || (json && typeof json.error === 'string' && !json.machine && !json.sequences)) {

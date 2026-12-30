@@ -1,3 +1,5 @@
+import { boundSocketUrl, readWindowInstance } from '../windowBinding';
+import { useVisualizerStore } from '../store';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, perceptionEngineApi } from '../api';
 
@@ -72,6 +74,7 @@ const MAX_HISTORY = 24;
 const AUTO_PLAY_INTERVAL_MS = 600; // ms between pushes when auto-play is active
 
 export const useMachineSimulation = () => {
+  const boundEngineId = useVisualizerStore(s => s.activeEngineId);
   const [machines, setMachines] = useState<VisMachine[]>([]);
   const [selectedMachineId, setSelectedMachineId] = useState<string | null>(null);
   const [isSimulationRunning, setIsSimulationRunning] = useState(false);
@@ -140,7 +143,7 @@ export const useMachineSimulation = () => {
     } finally {
       setIsDemoLoading(false);
     }
-  }, [loadMachines]);
+  }, [loadMachines, boundEngineId]);
 
   // ── Shared step-result applicator ─────────────────────────────────────────
   // Used by both the WebSocket handler and the REST stepSimulation() call so
@@ -248,13 +251,15 @@ export const useMachineSimulation = () => {
   // ── WebSocket ──────────────────────────────────────────────────────────────
 
   useEffect(() => {
+    let stopped = false; let retry: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
-      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${wsProto}//${window.location.hostname}:3001/ws`);
+      if (stopped) return;
+      const ws = new WebSocket(boundSocketUrl());
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
+          if (msg.engineId && msg.engineId !== readWindowInstance()) return;
 
           if (msg.type === 'perceptual-simulation-stepped') {
             // Step data is in msg.step; msg.data only carries activeMachineIds
@@ -281,17 +286,17 @@ export const useMachineSimulation = () => {
         }
       };
 
-      ws.onclose = () => setTimeout(connect, 3000);
+      ws.onclose = () => { if (!stopped) retry = setTimeout(connect, 3000); };
       wsRef.current = ws;
     };
 
     connect();
-    return () => wsRef.current?.close();
-  }, [loadMachines, applyStepResult]);
+    return () => { stopped = true; clearTimeout(retry); wsRef.current?.close(); };
+  }, [loadMachines, applyStepResult, boundEngineId]);
 
   useEffect(() => {
     loadMachines();
-  }, [loadMachines]);
+  }, [loadMachines, boundEngineId]);
 
   // Sync isSimulationRunning with the Perception Engine's actual auto-push state on mount
   useEffect(() => {

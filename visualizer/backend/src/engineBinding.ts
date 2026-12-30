@@ -51,6 +51,7 @@ export interface BindableInstance {
   id: string;
   re_url: string;
   pe_url: string;
+  status?: string;
 }
 
 export type BindingResolution =
@@ -58,6 +59,8 @@ export type BindingResolution =
   | { kind: 'bound'; binding: EngineBinding }
   | { kind: 'invalid'; id: string }
   | { kind: 'unknown'; id: string; available: string[] };
+
+export function isRunningInstance(instance: BindableInstance): boolean { return !instance.status || instance.status === 'running'; }
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -75,7 +78,7 @@ export function resolveBinding(
   if (!id) return { kind: 'unbound' };
   if (!ID_RE.test(id)) return { kind: 'invalid', id };
 
-  const inst = instances.find(i => i.id === id);
+  const inst = instances.find(i => i.id === id && isRunningInstance(i));
   if (!inst) return { kind: 'unknown', id, available: instances.map(i => i.id) };
 
   return {

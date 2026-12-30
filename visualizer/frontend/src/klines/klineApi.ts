@@ -1,8 +1,8 @@
 // The K-line panel's client: the Visualizer backend's /api/kline-panel routes
 // (RealityEngine_Manager#372). The backend reaches each engine; this never does.
-import axios from 'axios';
+import { createBoundHttp } from '../windowBinding';
 
-const http = axios.create({ timeout: 120_000, validateStatus: s => s < 500 });
+const http = createBoundHttp({ timeout: 120_000, validateStatus: s => s < 500 });
 
 export type Counts = Record<string, number>;
 export interface ReHalf { supported: boolean; capture?: boolean; feedbackHops?: number; storeMaxBytes?: number; open?: number; commit?: number;

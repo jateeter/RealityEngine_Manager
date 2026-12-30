@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 /**
  * Perceptual Sequence Logger
  *
@@ -120,7 +121,7 @@ export class PerceptualSequenceLogger {
         ? 'http://localhost:3001'
         : `${window.location.protocol}//${window.location.hostname}:3001`;
 
-      const response = await fetch(`${backendUrl}/api/logs/ingest`, {
+      const response = await boundFetch(`${backendUrl}/api/logs/ingest`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

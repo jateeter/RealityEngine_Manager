@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useVisualizerStore, currentMachineSelection } from '../store';
 import { filterGraph } from '../machineSelection';
@@ -339,7 +340,7 @@ const TobiasView: React.FC = () => {
   const [engineSwitches, setEngineSwitches] = useState(0);
   useOnEngineSwitch(() => setEngineSwitches(n => n + 1));
   useEffect(() => {
-    fetch('/api/machine-graph')
+    boundFetch('/api/machine-graph')
       .then(r => r.json())
       .then(data => {
         if (Array.isArray(data.nodes)) setGraphNodes(filterGraph(data, currentMachineSelection()).nodes);

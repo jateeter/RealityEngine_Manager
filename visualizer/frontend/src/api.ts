@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { createBoundHttp } from './windowBinding';
 import {
   Machine,
   EngineStats,
@@ -24,7 +24,7 @@ import {
 import { useVisualizerStore } from './store';
 import { filterMachines, selectedIds } from './machineSelection';
 
-const http = axios.create({ timeout: 10_000 });
+const http = createBoundHttp({ timeout: 10_000 });
 
 export const api = {
   // ── Machines (RE) ─────────────────────────────────────────────────────────
