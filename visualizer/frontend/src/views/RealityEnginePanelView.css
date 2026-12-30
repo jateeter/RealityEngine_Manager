@@ -292,10 +292,14 @@
   cursor: pointer;
   transition: background 0.13s, border-color 0.13s, color 0.13s;
 }
-.rep-tree-btn:hover {
+.rep-tree-btn:hover:not(:disabled) {
   color: var(--re-text-1);
   border-color: var(--re-border-bright);
   background: rgba(255, 255, 255, 0.02);
+}
+.rep-tree-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .rep-sort-group {
@@ -331,6 +335,7 @@
   display: flex;
   min-height: 0;
   overflow: hidden;
+  position: relative;
 }
 
 .rep-body {
@@ -341,14 +346,24 @@
   padding: 14px 20px 40px 20px;
 }
 
+.rep-body.is-hidden {
+  display: none;
+}
+
 /* Right-side panel hosting the interconnection graph + legend */
 .rep-graph-panel {
   flex: 0 0 66.667%;
+  min-width: 0;
   height: 100%;
   position: relative;
   overflow: hidden;
   border-left: 1px solid var(--re-border-bright);
   background: var(--re-bg-1);
+}
+
+.rep-main.is-tree-hidden .rep-graph-panel {
+  flex: 1 1 100%;
+  border-left: none;
 }
 
 /* MachineGraphView fills the panel */

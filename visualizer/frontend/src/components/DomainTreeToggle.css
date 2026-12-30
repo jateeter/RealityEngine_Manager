@@ -1,0 +1,97 @@
+/* Shared domain tree hide/unhide controls (Manager#493).
+   Uses semantic theme tokens so dark and light themes stay consistent. */
+
+.domain-tree-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid var(--re-border);
+  border-radius: 2px;
+  color: var(--re-text-2);
+  padding: 3px 9px;
+  font-size: 9.5px;
+  font-weight: 600;
+  font-family: inherit;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.13s, border-color 0.13s, color 0.13s;
+}
+
+.domain-tree-toggle-btn:hover {
+  color: var(--re-text-0);
+  border-color: var(--re-border-bright);
+  background: var(--re-bg-3);
+}
+
+.domain-tree-toggle-btn:focus-visible {
+  outline: 2px solid var(--re-cyan);
+  outline-offset: 1px;
+}
+
+.domain-tree-toggle-btn.is-collapsed {
+  color: var(--re-cyan);
+  border-color: var(--re-cyan);
+  background: color-mix(in srgb, var(--re-cyan) 10%, transparent);
+}
+
+.domain-tree-toggle-btn.is-collapsed:hover {
+  background: color-mix(in srgb, var(--re-cyan) 18%, transparent);
+}
+
+.domain-tree-toggle-icon {
+  font-size: 9px;
+  line-height: 1;
+}
+
+/* Slim reachable edge tab on the left edge when the tree is hidden */
+.domain-tree-edge-tab {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  z-index: 25;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px;
+  background: var(--re-bg-2);
+  border: 1px solid var(--re-border-bright);
+  border-left: none;
+  border-radius: 0 4px 4px 0;
+  color: var(--re-text-1);
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.22);
+  transition: background 0.14s, border-color 0.14s, color 0.14s, padding-left 0.14s;
+}
+
+.domain-tree-edge-tab:hover {
+  background: var(--re-bg-3);
+  border-color: var(--re-cyan);
+  color: var(--re-cyan);
+  padding-left: 9px;
+}
+
+.domain-tree-edge-tab:focus-visible {
+  outline: 2px solid var(--re-cyan);
+  outline-offset: 2px;
+}
+
+.domain-tree-edge-tab-icon {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.domain-tree-edge-tab-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  line-height: 1;
+}

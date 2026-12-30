@@ -17,6 +17,8 @@ import {
   fetchTooltipMachineData,
 } from '../components/MachineSequenceTooltip';
 import { useOnEngineSwitch } from '../hooks/useOnEngineSwitch';
+import { useDomainTreeVisibility } from '../hooks/useDomainTreeVisibility';
+import { DomainTreeToggleButton, DomainTreeEdgeTab } from '../components/DomainTreeToggle';
 import type {
   TooltipState,
   TooltipMachineData,
@@ -155,8 +157,11 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ['Enter / Space','Toggle expand / collapse'],
   ['Home',        'Jump to first row'],
   ['End',         'Jump to last row'],
+  ['Ctrl/Cmd + B','Hide / show domain tree'],
   ['Esc',         'Close this panel'],
 ];
+
+const TREE_REGION_ID = 'rep-domain-tree-region';
 
 // ── Component ────────────────────────────────────────────────────────────────
 
@@ -173,7 +178,14 @@ const RealityEnginePanelView: React.FC = () => {
   const [focusedId,   setFocusedId]   = useState<string | null>(null);
 
   const treeRef = useRef<HTMLDivElement>(null);
+  const treeRegionRef = useRef<HTMLDivElement>(null);
+  const treeToggleRef = useRef<HTMLButtonElement>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
+
+  const { isTreeVisible, toggleTree, showTree } = useDomainTreeVisibility({
+    treeRegionRef,
+    toggleRef: treeToggleRef,
+  });
 
   // ── Sequence tooltip (machine hover) ────────────────────────────────────
   const [seqTooltip, setSeqTooltip] = useState<TooltipState | null>(null);
@@ -501,8 +513,14 @@ const RealityEnginePanelView: React.FC = () => {
 
         <div className="rep-toolbar-right">
           <div className="rep-tree-controls">
-            <button className="rep-tree-btn" onClick={expandAll}  title="Expand all">expand all</button>
-            <button className="rep-tree-btn" onClick={collapseAll} title="Collapse all">collapse all</button>
+            <DomainTreeToggleButton
+              ref={treeToggleRef}
+              isVisible={isTreeVisible}
+              controlsId={TREE_REGION_ID}
+              onToggle={toggleTree}
+            />
+            <button className="rep-tree-btn" onClick={expandAll}  disabled={!isTreeVisible} title="Expand all">expand all</button>
+            <button className="rep-tree-btn" onClick={collapseAll} disabled={!isTreeVisible} title="Collapse all">collapse all</button>
           </div>
           <div className="rep-sort-group">
             <span className="rep-sort-label">sort</span>
@@ -521,10 +539,16 @@ const RealityEnginePanelView: React.FC = () => {
       </div>
 
       {/* ── Main split: tree (left) · interconnection graph (right) ────── */}
-      <div className="rep-main">
+      <div className={`rep-main${isTreeVisible ? '' : ' is-tree-hidden'}`} data-testid="rep-main">
 
       {/* ── Tree body ──────────────────────────────────────────────────── */}
-      <div className="rep-body">
+      <div
+        id={TREE_REGION_ID}
+        ref={treeRegionRef}
+        className={`rep-body${isTreeVisible ? '' : ' is-hidden'}`}
+        hidden={!isTreeVisible}
+        data-testid="rep-tree-region"
+      >
         {isLoading ? (
           <div className="rep-empty">
             <div className="rep-empty-pulse" />
@@ -656,7 +680,12 @@ const RealityEnginePanelView: React.FC = () => {
       </div>
 
         {/* ── Interconnection graph panel (right) ────────────────────────── */}
-        <aside className="rep-graph-panel" aria-label="Machine interconnection graph">
+        <aside className="rep-graph-panel" aria-label="Machine interconnection graph" data-testid="rep-graph-panel">
+          <DomainTreeEdgeTab
+            isVisible={isTreeVisible}
+            controlsId={TREE_REGION_ID}
+            onShow={showTree}
+          />
           <MachineGraphView />
         </aside>
 

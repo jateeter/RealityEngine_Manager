@@ -209,6 +209,23 @@
 }
 
 /* ── Machine Grid ─────────────────────────────────────────────── */
+.msv-tree-stage {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.msv-tree-wrapper.is-hidden {
+  display: none;
+}
+
+.msv-tree-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .msv-grid-wrapper {
   flex: 1;
   overflow-y: auto;
