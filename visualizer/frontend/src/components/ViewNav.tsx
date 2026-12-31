@@ -15,6 +15,7 @@ const VIEWS = [
   { view: 'selection',         label: 'Machines',   icon: '⬡', testId: 'nav-machines',   title: 'Machines: the Reality Engine operational view' },
   { view: 'perceptual-engine', label: 'Perception', icon: '◎', testId: 'nav-perception', title: 'Perception: Perception Engine management' },
   { view: 'klines',            label: 'K-lines',    icon: '⌇', testId: 'nav-klines',     title: 'K-lines: capture, knobs, histograms, archive and schedules (#372)' },
+  { view: 'universe',          label: 'Universe',   icon: '✦', testId: 'nav-universe',   title: 'Universe: every engine side by side — corpus, input space, reality events, localAI (#393)' },
 ] as const;
 
 export const ViewNav: React.FC = () => {
