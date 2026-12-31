@@ -6,6 +6,7 @@ import { useVisualizerStore } from './store';
 import RealityEnginePanelView from './views/RealityEnginePanelView';
 import { PerceptualEngineView } from './views/PerceptualEngineView';
 import { KlinePanelView } from './klines/KlinePanelView';
+import { UniverseView } from './universe/UniverseView';
 
 function App() {
   const { currentView, activeEngineId, setActiveEngineId, connectWebSocket, disconnectWebSocket } = useVisualizerStore();
@@ -43,7 +44,7 @@ function App() {
   useEffect(() => { document.title = title; }, [title]);
   return <>
     <div data-testid="window-engine-binding" data-instance={activeEngineId ?? ""} data-status={unavailable ? "unavailable" : "running"} role="status" style={{ padding: '4px 12px', color: 'var(--re-text, #ccc)', background: 'var(--re-bg, #171a20)' }}>{title}</div>
-    {currentView === 'klines' ? <KlinePanelView /> : currentView === 'perceptual-engine' ? <PerceptualEngineView /> : <RealityEnginePanelView />}
+    {currentView === 'universe' ? <UniverseView /> : currentView === 'klines' ? <KlinePanelView /> : currentView === 'perceptual-engine' ? <PerceptualEngineView /> : <RealityEnginePanelView />}
   </>;
 
 }

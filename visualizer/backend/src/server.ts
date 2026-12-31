@@ -22,6 +22,7 @@ import { mountInstantiation, instantiationConfig } from './instantiation/http.js
 import { mountKlinePanel } from './klines/http.js';
 import { VerificationPolicyStore, mountAauthVerificationPolicy, policyFromEnv, verifiersFromEnv } from './aauth/verificationPolicy.js';
 import { mountLocalAiPanel } from './localai/http.js';
+import { mountUniversePanel } from './universe/http.js';
 import { acsAskOptionsFromEnv, acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
@@ -214,6 +215,7 @@ app.use((req: Request, res: Response, next: NextFunction): void => {
   // Universe inventory and explicitly addressed health probes must remain usable
   // even when this window's selected instance has stopped or disappeared.
   if (req.path === '/api/engines' || req.path === '/api/engines/active' || req.path === '/api/engine-streams' || req.path === '/api/manager/capabilities'
+      || req.path === '/api/universe' || req.path.startsWith('/api/universe/')
       || /^\/api\/engine\/[^/]+\/(health|clock)$/.test(req.path)) { next(); return; }
   const result = resolveBinding(req.headers[RE_INSTANCE_HEADER], engineInstances);
   if (result.kind === 'unbound') { next(); return; }
@@ -1101,6 +1103,11 @@ mountKlinePanel(app, () => engineInstances as unknown as import('./klines/panel.
 // localAI's RAG collections, its agent graph and the OpenClaw gateway's agents,
 // for the universe the instance registry describes.
 mountLocalAiPanel(app, () => registryServices);
+
+// ── Universe view (RealityEngine_Manager#393) ─────────────────────────────────
+// Strictly read-only side-by-side overview of every engine in the instance
+// registry: corpus, input space, reality events and ISRE history over lane TLS.
+mountUniversePanel(app, () => engineInstances);
 
 // ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#382–#388) ───────
 // The 5-of-5 vote orchestrator is opt-in (RE_ACS_VOTE_ORCHESTRATOR=on; owner,

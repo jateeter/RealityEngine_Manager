@@ -46,6 +46,12 @@
   color: #7dd3fc;
 }
 
+.view-nav-nav-universe.is-active {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.55);
+  color: #c4b5fd;
+}
+
 .view-nav-icon {
   font-size: 12px;
   line-height: 1;
