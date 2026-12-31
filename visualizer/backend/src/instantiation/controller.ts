@@ -207,10 +207,47 @@ export class InstantiationController {
     // made, answered 200.
     const clone = await this.cloneFor(f, next, c.generation, false);
     if (clone === 'full') return this.full(job);
-    const lanes = await lifecycle.lanes(f.frameId, clone!);
+    let lanes: Reply<{ outcome?: string; error?: string; failed?: string }>;
+    try {
+      lanes = await lifecycle.lanes(f.frameId, clone!) as Reply<{ outcome?: string; error?: string; failed?: string }>;
+    } catch (e) {
+      await this.release(f.frameId, clone!, false);
+      const reason = `lanes for ${clone!.cloneId}: ${(e as Error).message}`;
+      const failed = await lifecycle.fail(f.frameId, c.continuationId, reason, 1);
+      if (failed.status !== 201 && failed.status !== 409) {
+        throw new Error(`${reason}; reporting it failed: ${failed.status} ${JSON.stringify(failed.body)}`);
+      }
+      this.record({ frameId: f.frameId, continuationId: c.continuationId, outcome: 'failed', detail: `${reason}; parked for the author` });
+      return 'failed';
+    }
     if (lanes.status !== 201) {
       await this.release(f.frameId, clone!, false);
-      throw new Error(`lanes for ${clone!.cloneId}: ${lanes.status} ${JSON.stringify(lanes.body)}`);
+      // 4xx replies (e.g. 409 replay "this clone already holds lanes", cell
+      // contention, or template validation) keep the legacy throw so the step
+      // stays with the engine side instead of parking the frame for its author.
+      if (lanes.status < 500) {
+        throw new Error(`lanes for ${clone!.cloneId}: ${lanes.status} ${JSON.stringify(lanes.body)}`);
+      }
+      const detail = lanes.body?.error ?? JSON.stringify(lanes.body);
+      const reason = `lanes for ${clone!.cloneId}: ${lanes.status} ${detail}`;
+      // If lifecycle already transitioned the continuation (localAssetStorageStack#84
+      // returns 503 with outcome: 'failed'), record it directly; otherwise report
+      // the failure so the frame parks for its author instead of staying resumed
+      // and silent until someone abandons it.
+      if (lanes.body?.outcome !== 'failed' && lanes.body?.outcome !== 'escape') {
+        const failed = await lifecycle.fail(f.frameId, c.continuationId, reason, 1);
+        if (failed.status !== 201 && failed.status !== 409) {
+          throw new Error(`${reason}; reporting it failed: ${failed.status} ${JSON.stringify(failed.body)}`);
+        }
+      }
+      const outcome: StepOutcome = lanes.body?.outcome === 'escape' ? 'escaped' : 'failed';
+      this.record({
+        frameId: f.frameId,
+        continuationId: c.continuationId,
+        outcome,
+        detail: outcome === 'escaped' ? reason : `${reason}; parked for the author`
+      });
+      return outcome;
     }
 
     // ── the step ──

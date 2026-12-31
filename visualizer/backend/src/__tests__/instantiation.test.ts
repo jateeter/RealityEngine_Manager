@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SimulatedAgent, type AgentDriver, type AgentLifecycle } from '../instantiation/agents.js';
-import { InstantiationController, envelopeOf, type Clone, type Continuation, type Engines, type FrameSummary, type Lifecycle } from '../instantiation/controller.js';
+import { InstantiationController, envelopeOf, type Clone, type Continuation, type Engines, type FrameSummary, type Lifecycle, type Reply } from '../instantiation/controller.js';
 import { machineIdOf, successorOf, type TemplateMachine } from '../instantiation/successor.js';
 import { engineBands, metricsText } from '../instantiation/http.js';
 
@@ -39,7 +39,12 @@ describe('successorOf', () => {
 
 interface FakeFrame extends FrameSummary { continuations: Continuation[]; observed: { approved: boolean }; returns: unknown[]; closed: boolean }
 
-function world(opts: { maxActive?: number; agent?: (l: AgentLifecycle) => AgentDriver; agentRetries?: number } = {}) {
+function world(opts: {
+  maxActive?: number;
+  agent?: (l: AgentLifecycle) => AgentDriver;
+  agentRetries?: number;
+  lanesHandler?: (fid: string, clone: Clone) => Promise<Reply>;
+} = {}) {
   const calls: string[] = [];
   const frames = new Map<string, FakeFrame>();
   const lanes: { frameId: string; cloneId: string; engineId: string; generation: number }[] = [];
@@ -71,7 +76,12 @@ function world(opts: { maxActive?: number; agent?: (l: AgentLifecycle) => AgentD
       issued.add(kid); caps += 1;
       return { status: 200, body: { capability: `cap-${caps}`, scopes: ['frame:read', 'frame:return', 'pod:read'] } };
     },
-    async lanes(fid, clone) { calls.push(`lanes ${clone.cloneId}`); lanes.push({ frameId: fid, cloneId: clone.cloneId, engineId: clone.engineInstance, generation: clone.generation }); return { status: 201, body: {} }; },
+    async lanes(fid, clone) {
+      calls.push(`lanes ${clone.cloneId}`);
+      if (opts.lanesHandler) return opts.lanesHandler(fid, clone);
+      lanes.push({ frameId: fid, cloneId: clone.cloneId, engineId: clone.engineInstance, generation: clone.generation });
+      return { status: 201, body: {} };
+    },
     async freeLanes(fid, cloneId, g) {
       calls.push(`free ${cloneId} g${g}`);
       const i = lanes.findIndex((l) => l.cloneId === cloneId); if (i >= 0) lanes.splice(i, 1);
@@ -254,6 +264,81 @@ describe('InstantiationController', () => {
     await w.controller.tick();
     expect(w.slept).toEqual([]);
     expect(last(w.calls)).toBe('fail k0 after 1');
+  });
+
+  // localAssetStorageStack#84: a 5xx or transport failure from lane allocation
+  // must recycle the clone and leave the frame in a visible parked state,
+  // never resumed and silent.
+  it('a 5xx from lane allocation without a lifecycle transition recycles the clone and reports step failure', async () => {
+    const w = world({
+      lanesHandler: async () => ({ status: 500, body: { error: 'internal error' } })
+    });
+    const f = w.add('frame-11111111-1');
+    await w.controller.tick();
+    const clone = `machine-ifrs-sec01-verifier.cpp-1.${envelopeOf(f.frameId, 1)}`;
+    expect(w.calls).toEqual([`clone ${clone}`, 'resume k0', `lanes ${clone}`, `recycle ${clone} g0`, 'fail k0 after 1']);
+    expect(w.live.size).toBe(0);
+    expect(w.lanes).toHaveLength(0);
+    const parked = last(f.continuations) as Continuation & { reason: string };
+    expect(parked).toMatchObject({ status: 'parked', resumableBy: { role: 'author' } });
+    expect(parked.reason).toMatch(/lanes for .*: 500 internal error/);
+    expect(last(w.controller.history)).toMatchObject({ outcome: 'failed' });
+    // Parked for the author: the engine side does not loop on it.
+    w.calls.length = 0;
+    await w.controller.tick();
+    expect(w.calls).toEqual([]);
+  });
+
+  it('a 503 from lane allocation that already failed the continuation recycles the clone without double-failing', async () => {
+    let fRef: FakeFrame;
+    const w = world({
+      lanesHandler: async () => {
+        const c = last(fRef.continuations)!;
+        c.status = 'failed';
+        fRef.continuations.push({
+          continuationId: 'k1', status: 'parked', generation: c.generation + 1,
+          next: c.next, resumableBy: { role: 'author' }
+        });
+        return { status: 503, body: { outcome: 'failed', failed: 'k0', error: 'engine link: timed out' } };
+      }
+    });
+    fRef = w.add('frame-22222222-2');
+    await w.controller.tick();
+    const clone = `machine-ifrs-sec01-verifier.cpp-1.${envelopeOf(fRef.frameId, 1)}`;
+    expect(w.calls).toEqual([`clone ${clone}`, 'resume k0', `lanes ${clone}`, `recycle ${clone} g0`]);
+    expect(w.live.size).toBe(0);
+    expect(last(fRef.continuations)).toMatchObject({ continuationId: 'k1', status: 'parked', resumableBy: { role: 'author' } });
+    expect(last(w.controller.history)).toMatchObject({ outcome: 'failed' });
+    expect(last(w.controller.history)!.detail).toMatch(/engine link: timed out; parked for the author$/);
+  });
+
+  it('a transport error during lane allocation still recycles the clone and parks the frame for the author', async () => {
+    const w = world({
+      lanesHandler: async () => { throw new Error('socket hang up'); }
+    });
+    const f = w.add('frame-33333333-3');
+    await w.controller.tick();
+    const clone = `machine-ifrs-sec01-verifier.cpp-1.${envelopeOf(f.frameId, 1)}`;
+    expect(w.calls).toEqual([`clone ${clone}`, 'resume k0', `lanes ${clone}`, `recycle ${clone} g0`, 'fail k0 after 1']);
+    expect(w.live.size).toBe(0);
+    const parked = last(f.continuations) as Continuation & { reason: string };
+    expect(parked).toMatchObject({ status: 'parked', resumableBy: { role: 'author' } });
+    expect(parked.reason).toMatch(/lanes for .*: socket hang up/);
+  });
+
+  it('a 409 from lane allocation recycles the clone and throws without calling lifecycle.fail', async () => {
+    const w = world({
+      lanesHandler: async () => ({ status: 409, body: { error: 'this clone already holds lanes' } })
+    });
+    const f = w.add('frame-44444444-4');
+    await w.controller.tick();
+    const clone = `machine-ifrs-sec01-verifier.cpp-1.${envelopeOf(f.frameId, 1)}`;
+    expect(w.calls).toEqual([`clone ${clone}`, 'resume k0', `lanes ${clone}`, `recycle ${clone} g0`]);
+    expect(w.calls.filter((c) => c.startsWith('fail'))).toEqual([]);
+    expect(w.live.size).toBe(0);
+    expect(last(f.continuations)).toMatchObject({ continuationId: 'k0', status: 'resumed', resumableBy: { role: 'engine' } });
+    expect(last(w.controller.history)).toMatchObject({ outcome: 'failed' });
+    expect(last(w.controller.history)!.detail).toMatch(/409 .*this clone already holds lanes/);
   });
 
   it('reports pool use and queue depth for the dashboard', async () => {
