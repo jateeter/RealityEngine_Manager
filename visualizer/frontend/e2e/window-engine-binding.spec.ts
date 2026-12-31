@@ -42,6 +42,13 @@ test('independent windows route RE, PE and live streams, including removal and l
     await b.getByRole('button',{name:/Perception/}).click();await expect(badge(b)).toHaveAttribute('data-instance','lsp-1');
     await a.reload();await expect(badge(a)).toHaveAttribute('data-instance','scala-1');await expect(a).toHaveTitle(/scala-1/);
     expect(new URL(a.url()).searchParams.get('instance')).toBe('scala-1');
+    // a00debf continuity: an empty registry poll is not authoritative deletion.
+    expect((await request.post(`${fixture}/test/registry/empty`)).ok()).toBeTruthy();
+    await a.waitForTimeout(6000); // Cross the actual five-second registry poll.
+    expect((await (await request.get('/api/engines')).json()).instances.map((i:any)=>i.id).sort()).toEqual([...ids].sort());
+    expect((await request.get('/api/pe/state',{headers:{'X-RE-Instance':'lsp-1'}})).ok()).toBeTruthy();
+    const restored=await request.post(`${fixture}/test/registry/restore`);expect(restored.ok()).toBeTruthy();
+    expect((await restored.json()).emptyPolls).toBeGreaterThan(0);
     await twin.close();await expect.poll(async()=> (await streams()).some(s=>s.id==='cpp-1')).toBe(false);
     const stop=await request.post(`${fixture}/test/instances/scala-1/stop`);expect(stop.ok()).toBeTruthy();
     await expect(badge(a)).toHaveAttribute('data-status','unavailable',{timeout:20000});
@@ -55,7 +62,7 @@ test('independent windows route RE, PE and live streams, including removal and l
     expect((await request.get('/api/pe/state')).ok()).toBeTruthy(); // Legacy unbound client uses the backend default.
     await fresh.close();await a.close();await b.close();
     await expect.poll(async()=> (await streams()).length).toBe(0);
-    const evidence={result:'PASS',instances:ids,requests,frames,globalDefaultUnchangedByWindowSwitch:true,lastViewerClosesUpstream:true};
+    const evidence={result:'PASS',instances:ids,requests,frames,globalDefaultUnchangedByWindowSwitch:true,lastViewerClosesUpstream:true,emptyRegistryContinuity:true};
     await info.attach('window-binding-observations',{body:JSON.stringify(evidence,null,2),contentType:'application/json'});
     fs.writeFileSync(info.outputPath('observations.json'),JSON.stringify(evidence,null,2));
   } finally {await Promise.all(contexts.map(c=>c.close()));}
