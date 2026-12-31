@@ -126,8 +126,8 @@ const MACHINES_BY_ID: Record<string, UniverseMachinesResponse> = {
       },
     ],
     isreHistory: [
-      { step: 8, lamport: 41, activeCount: 1, matchedCount: 0, nonZeroCells: 2 },
-      { step: 9, lamport: 42, activeCount: 1, matchedCount: 1, nonZeroCells: 2 },
+      { stepNumber: 8, length: 256, nonZero: [{ index: 0, value: 1 }, { index: 2, value: 0.5 }], nonZeroCells: 2 },
+      { stepNumber: 9, length: 256, nonZero: [{ index: 0, value: 1 }, { index: 3, value: 0.75 }], nonZeroCells: 2 },
     ],
     reError: null,
   },
@@ -153,7 +153,7 @@ const MACHINES_BY_ID: Record<string, UniverseMachinesResponse> = {
       },
     ],
     isreHistory: [
-      { step: 9, lamport: 42, activeCount: 0, matchedCount: 0, nonZeroCells: 1 },
+      { stepNumber: 9, length: 256, nonZero: [{ index: 0, value: 1 }], nonZeroCells: 1 },
     ],
     reError: null,
   },
@@ -300,11 +300,11 @@ describe('UniverseView', () => {
     expect(cppStrip.querySelector('[data-cell="2"]')).toHaveAttribute('data-diff', 'true');
     expect(cppStrip.querySelector('[data-cell="0"]')).toHaveAttribute('data-diff', 'false');
 
-    // Reality events & ISRE history show matched/active event ids and step rows.
+    // Reality events & ISRE history show matched/active event ids and sparse cell entries.
     const cppEvents = screen.getByTestId('reality-events-engine-cpp-1');
     expect(cppEvents.textContent).toContain('ev-m');
     expect(cppEvents.textContent).toContain('ev-a');
-    expect(cppEvents.textContent).toContain('42');
+    expect(cppEvents.textContent).toContain('[3]=0.75');
 
     // Relocated localAI panel (#298) is hosted inside Universe view.
     expect(screen.getByTestId('universe-localai-section')).toBeInTheDocument();

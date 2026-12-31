@@ -56,13 +56,16 @@ export interface UniverseSourceSummary {
   length: number;
 }
 
+export interface UniverseSparseCell {
+  index: number;
+  value: number;
+}
+
 export interface UniverseIsreHistoryEntry {
-  step: number;
-  lamport: number | null;
-  activeCount: number;
-  matchedCount: number;
+  stepNumber: number;
+  length: number;
+  nonZero: UniverseSparseCell[];
   nonZeroCells: number;
-  timestamp?: string;
 }
 
 export interface UniverseInstanceSummary {
@@ -176,6 +179,17 @@ function extractClock(data: any): number | null {
   return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null;
 }
 
+function extractClockStep(data: any): number | null {
+  if (!data || typeof data !== 'object') return null;
+  return typeof data.step === 'number' && Number.isFinite(data.step) ? data.step : null;
+}
+
+function extractPeStep(pe: any): number | null {
+  if (!pe || typeof pe !== 'object') return null;
+  const candidate = pe.globalStep ?? pe.stepCount ?? pe.step;
+  return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null;
+}
+
 function extractEventsByMachine(activeData: any): {
   activeByMachine: Map<string, UniverseEventRef[]>;
   matchedByMachine: Map<string, UniverseEventRef[]>;
@@ -195,8 +209,9 @@ function extractEventsByMachine(activeData: any): {
 
   const toEventRef = (item: any): UniverseEventRef => {
     if (typeof item === 'string') return { eventId: item };
+    const vec = item?.vector && typeof item.vector === 'object' ? item.vector : null;
     return {
-      eventId: String(item?.eventId ?? item?.id ?? item?.event ?? 'unknown'),
+      eventId: String(vec?.id ?? item?.eventId ?? item?.id ?? item?.event ?? 'unknown'),
       ...(item?.sequenceId ? { sequenceId: String(item.sequenceId) } : {}),
       ...(typeof item?.step === 'number' ? { step: item.step } : {}),
     };
@@ -241,12 +256,17 @@ function extractEventsByMachine(activeData: any): {
           ? activeData.matched
           : [];
     for (const ev of flatActive) {
-      const key = String(ev?.machineName ?? ev?.machine ?? ev?.machineId ?? '');
-      if (key) push(activeByMachine, key, toEventRef(ev));
+      const key = String(ev?.machineId ?? ev?.machineName ?? ev?.machine ?? '');
+      const ref = toEventRef(ev);
+      if (key) push(activeByMachine, key, ref);
       activeTotal += 1;
+      if (ev?.vector?.wasJustMatched === true || ev?.wasJustMatched === true) {
+        if (key) push(matchedByMachine, key, ref);
+        matchedTotal += 1;
+      }
     }
     for (const ev of flatMatched) {
-      const key = String(ev?.machineName ?? ev?.machine ?? ev?.machineId ?? '');
+      const key = String(ev?.machineId ?? ev?.machineName ?? ev?.machine ?? '');
       if (key) push(matchedByMachine, key, toEventRef(ev));
       matchedTotal += 1;
     }
@@ -292,11 +312,11 @@ function normalizeMachine(
   const inlineActive = Array.isArray(raw?.activeEvents) ? raw.activeEvents : [];
   const inlineMatched = Array.isArray(raw?.justMatchedEvents) ? raw.justMatchedEvents : [];
 
-  const activeEvents = activeByMachine.get(name) ?? activeByMachine.get(id) ?? inlineActive.map((ev: any) =>
-    typeof ev === 'string' ? { eventId: ev } : { eventId: String(ev?.eventId ?? ev?.id ?? 'unknown') },
+  const activeEvents = activeByMachine.get(id) ?? activeByMachine.get(name) ?? inlineActive.map((ev: any) =>
+    typeof ev === 'string' ? { eventId: ev } : { eventId: String(ev?.vector?.id ?? ev?.eventId ?? ev?.id ?? 'unknown') },
   );
-  const justMatchedEvents = matchedByMachine.get(name) ?? matchedByMachine.get(id) ?? inlineMatched.map((ev: any) =>
-    typeof ev === 'string' ? { eventId: ev } : { eventId: String(ev?.eventId ?? ev?.id ?? 'unknown') },
+  const justMatchedEvents = matchedByMachine.get(id) ?? matchedByMachine.get(name) ?? inlineMatched.map((ev: any) =>
+    typeof ev === 'string' ? { eventId: ev } : { eventId: String(ev?.vector?.id ?? ev?.eventId ?? ev?.id ?? 'unknown') },
   );
 
   return { id, name, category, domain, input, output, activeEvents, justMatchedEvents };
@@ -332,44 +352,50 @@ function countNonZero(vec: readonly number[]): number {
   return count;
 }
 
+function normalizeSparseCells(raw: any): UniverseSparseCell[] {
+  if (!Array.isArray(raw)) return [];
+  const out: UniverseSparseCell[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== 'object') continue;
+    const index = Number(c.index);
+    const value = Number(c.value);
+    if (Number.isFinite(index) && Number.isFinite(value)) {
+      out.push({ index, value });
+    }
+  }
+  return out;
+}
+
 function normalizeIsreHistory(raw: any): UniverseIsreHistoryEntry[] {
   const arr = Array.isArray(raw)
     ? raw
     : Array.isArray(raw?.history)
       ? raw.history
-      : Array.isArray(raw?.entries)
-        ? raw.entries
-        : Array.isArray(raw?.steps)
-          ? raw.steps
-          : [];
+      : [];
   return arr.slice(-25).map((entry: any, idx: number) => {
-    const vec = normalizeVector(entry?.isre ?? entry?.vector ?? entry?.inputEvent);
-    const nonZero = typeof entry?.nonZeroCells === 'number'
-      ? entry.nonZeroCells
-      : typeof entry?.nonZero === 'number'
-        ? entry.nonZero
-        : countNonZero(vec);
-    const activeCount = typeof entry?.activeCount === 'number'
-      ? entry.activeCount
-      : Array.isArray(entry?.activeEvents)
-        ? entry.activeEvents.length
-        : Array.isArray(entry?.activeAfter)
-          ? entry.activeAfter.length
-          : 0;
-    const matchedCount = typeof entry?.matchedCount === 'number'
-      ? entry.matchedCount
-      : Array.isArray(entry?.justMatchedEvents)
-        ? entry.justMatchedEvents.length
-        : Array.isArray(entry?.matched)
-          ? entry.matched.length
-          : 0;
+    const stepNumber = typeof entry?.stepNumber === 'number'
+      ? entry.stepNumber
+      : typeof entry?.step === 'number'
+        ? entry.step
+        : idx;
+    let nonZero: UniverseSparseCell[];
+    let length: number;
+    if (Array.isArray(entry?.nonZero)) {
+      nonZero = normalizeSparseCells(entry.nonZero);
+      length = typeof entry?.length === 'number' && Number.isFinite(entry.length) ? entry.length : 0;
+    } else {
+      const vec = normalizeVector(entry?.isre ?? entry?.vector ?? entry?.inputEvent);
+      nonZero = [];
+      for (let i = 0; i < vec.length; i += 1) {
+        if (Math.abs(vec[i]) > 1e-9) nonZero.push({ index: i, value: vec[i] });
+      }
+      length = typeof entry?.length === 'number' && Number.isFinite(entry.length) ? entry.length : vec.length;
+    }
     return {
-      step: typeof entry?.step === 'number' ? entry.step : idx,
-      lamport: typeof entry?.lamport === 'number' ? entry.lamport : typeof entry?.clock === 'number' ? entry.clock : null,
-      activeCount,
-      matchedCount,
-      nonZeroCells: nonZero,
-      ...(typeof entry?.timestamp === 'string' ? { timestamp: entry.timestamp } : {}),
+      stepNumber,
+      length,
+      nonZero,
+      nonZeroCells: nonZero.length,
     };
   });
 }
@@ -460,8 +486,9 @@ export class UniversePanel {
     const reErrors: string[] = [];
     if (clockRes.status === 'fulfilled') {
       base.reClock = extractClock(clockRes.value);
-      if (!base.instanceUuid && typeof clockRes.value?.instanceUuid === 'string') {
-        base.instanceUuid = clockRes.value.instanceUuid;
+      if (!base.instanceUuid) {
+        const uuid = clockRes.value?.instance ?? clockRes.value?.instanceUuid;
+        if (typeof uuid === 'string' && uuid) base.instanceUuid = uuid;
       }
     } else {
       reErrors.push(String(clockRes.reason?.message ?? clockRes.reason));
@@ -491,7 +518,7 @@ export class UniversePanel {
       const pe = peStateRes.value ?? {};
       const vec = normalizeVector(pe.assembledVector ?? pe.inputEvent ?? pe.vector);
       const sources = normalizeSources(pe.sources);
-      base.peStep = typeof pe.stepCount === 'number' ? pe.stepCount : typeof pe.step === 'number' ? pe.step : null;
+      base.peStep = extractPeStep(pe);
       base.perceptionDimension = typeof pe.perceptionDimension === 'number' ? pe.perceptionDimension : vec.length;
       base.inputCellsSet = countNonZero(vec);
       base.sourcesCount = sources.length;
@@ -508,16 +535,31 @@ export class UniversePanel {
     const inst = this.requireRunningInstance(id);
     const reBase = stripSlash(inst.re_url);
 
-    const [clockRes, machinesRes, activeRes, historyRes] = await Promise.allSettled([
+    const [clockRes, machinesRes, activeRes] = await Promise.allSettled([
       fetchJson(this.http, `${reBase}/api/engine/clock`, 'RE clock'),
       fetchJson(this.http, `${reBase}/api/machines`, 'RE machines'),
       fetchJson(this.http, `${reBase}/api/engine/active`, 'RE active'),
-      this.http.get(`${reBase}/api/isre/history?limit=25`).catch(() => ({ status: 404, data: null })),
     ]);
 
     const errors: string[] = [];
     const reClock = clockRes.status === 'fulfilled' ? extractClock(clockRes.value) : null;
+    const reStep = clockRes.status === 'fulfilled' ? extractClockStep(clockRes.value) : null;
     if (clockRes.status === 'rejected') errors.push(String(clockRes.reason?.message ?? clockRes.reason));
+
+    // SURFACE_SPEC GET /api/engine/isre-history: returns ascending stepNumber
+    // from `from` with at most `limit` entries. Compute `from` from the clock's
+    // latest committed step so we fetch the latest 25 steps (not the oldest 25);
+    // when step is unknown or < 0, fetch without `limit` and take the tail.
+    const historyUrl = reStep !== null && reStep >= 0
+      ? `${reBase}/api/engine/isre-history?from=${Math.max(0, reStep - 24)}&limit=25`
+      : `${reBase}/api/engine/isre-history`;
+    let isreHistory: UniverseIsreHistoryEntry[] = [];
+    try {
+      const historyData = await fetchJson(this.http, historyUrl, 'RE ISRE history');
+      isreHistory = normalizeIsreHistory(historyData);
+    } catch (e: any) {
+      errors.push(String(e?.message ?? e));
+    }
 
     const activeStats = activeRes.status === 'fulfilled'
       ? extractEventsByMachine(activeRes.value)
@@ -532,10 +574,6 @@ export class UniversePanel {
     } else {
       errors.push(String(machinesRes.reason?.message ?? machinesRes.reason));
     }
-
-    const isreHistory = historyRes.status === 'fulfilled' && historyRes.value.status >= 200 && historyRes.value.status < 300
-      ? normalizeIsreHistory(historyRes.value.data)
-      : [];
 
     return {
       instanceId: inst.id,
@@ -579,7 +617,7 @@ export class UniversePanel {
     const perceptionDimension = typeof pe?.perceptionDimension === 'number'
       ? pe.perceptionDimension
       : assembledVector.length;
-    const step = typeof pe?.stepCount === 'number' ? pe.stepCount : typeof pe?.step === 'number' ? pe.step : null;
+    const step = extractPeStep(pe);
 
     return {
       instanceId: inst.id,

@@ -518,16 +518,19 @@ export const UniverseView: React.FC = () => {
                       ) : (
                         <table className="universe-table">
                           <thead>
-                            <tr><th>Step</th><th>Clock</th><th>Active</th><th>Matched</th><th>Non-zero</th></tr>
+                            <tr><th>Step</th><th>Dim</th><th>Non-zero</th><th>Cells</th></tr>
                           </thead>
                           <tbody>
                             {detail.isreHistory.slice(-5).map((h, idx) => (
-                              <tr key={`${h.step}-${idx}`}>
-                                <td>{h.step}</td>
-                                <td>{h.lamport ?? '—'}</td>
-                                <td>{h.activeCount}</td>
-                                <td>{h.matchedCount}</td>
+                              <tr key={`${h.stepNumber}-${idx}`}>
+                                <td>{h.stepNumber}</td>
+                                <td>{h.length}</td>
                                 <td>{h.nonZeroCells}</td>
+                                <td style={{ fontFamily: 'monospace' }}>
+                                  {h.nonZero.length === 0
+                                    ? '—'
+                                    : `${h.nonZero.slice(0, 6).map((c) => `[${c.index}]=${c.value}`).join(', ')}${h.nonZero.length > 6 ? '…' : ''}`}
+                                </td>
                               </tr>
                             ))}
                           </tbody>

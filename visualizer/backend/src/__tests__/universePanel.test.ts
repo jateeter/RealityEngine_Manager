@@ -48,40 +48,53 @@ function stubHttp(responses: Record<string, { status: number; data: any } | Erro
 }
 
 describe('UniversePanel (RealityEngine_Manager#393)', () => {
-  it('aggregates voters, followers, clocks, category counts, PE state, and partial errors without dropping instances', async () => {
+  it('aggregates voters, followers, clocks, category counts, PE state (globalStep), active/justMatched vectors, and partial errors', async () => {
+    // Wire shapes match SURFACE_SPEC & Go/C++/Rust/LSP/Scala handlers verbatim:
+    //   GET /api/engine/clock -> { instance, lamport, commit, step, headers }
+    //   GET /api/machines     -> [{ id, name, metadata, perceptualMapping, ... }]
+    //   GET /api/engine/active -> { activeEvents: [{ machineId, sequenceId, vector: { id, isActive, wasJustMatched, ... } }] }
+    //   PE GET /api/state     -> { sources, assembledVector, globalStep, auto, lastPush, matchAlgorithm, perceptionDimension }
     const { client, calls } = stubHttp({
-      'https://cpp-1.re.invalid:5301/api/engine/clock': { status: 200, data: { lamport: 42 } },
+      'https://cpp-1.re.invalid:5301/api/engine/clock': {
+        status: 200,
+        data: { instance: '019a0000-0000-7000-8000-000000000001', lamport: 42, commit: 42, step: 18, headers: [] },
+      },
       'https://cpp-1.re.invalid:5301/api/machines': {
         status: 200,
-        data: {
-          machines: [
-            { id: 'm1', name: 'Alpha', metadata: { category: 'energy' }, perceptualMapping: { input: { offset: 0, length: 4 }, output: { offset: 0, length: 2 } } },
-            { id: 'm2', name: 'Beta', metadata: { category: 'energy' }, perceptualMapping: { input: { offset: 4, length: 2 }, output: { offset: 2, length: 2 } } },
-            { id: 'm3', name: 'Gamma', metadata: { category: 'health' }, perceptualMapping: { input: { offset: 8, length: 2 }, output: { offset: 4, length: 2 } } },
-          ],
-        },
+        data: [
+          { id: 'm1', name: 'Alpha', metadata: { category: 'energy', domain: 'energy' }, perceptualMapping: { input: { offset: 0, length: 4 }, output: { offset: 0, length: 2 } } },
+          { id: 'm2', name: 'Beta', metadata: { category: 'energy', domain: 'energy' }, perceptualMapping: { input: { offset: 4, length: 2 }, output: { offset: 2, length: 2 } } },
+          { id: 'm3', name: 'Gamma', metadata: { category: 'health', domain: 'health' }, perceptualMapping: { input: { offset: 8, length: 2 }, output: { offset: 4, length: 2 } } },
+        ],
       },
       'https://cpp-1.re.invalid:5301/api/engine/active': {
         status: 200,
         data: {
-          machines: [
-            { name: 'Alpha', activeEvents: [{ id: 'e1' }], justMatchedEvents: [{ id: 'e2' }] },
+          activeEvents: [
+            { machineId: 'm1', sequenceId: 'seq-1', vector: { id: 'e1', isActive: true, wasJustMatched: false } },
+            { machineId: 'm1', sequenceId: 'seq-1', vector: { id: 'e2', isActive: true, wasJustMatched: true } },
           ],
         },
       },
       'https://cpp-1.pe.invalid:5300/api/state': {
         status: 200,
         data: {
-          stepCount: 19,
+          globalStep: 19,
           perceptionDimension: 8,
           assembledVector: [0, 1, 0, 0.5, 0, 0, 0, 0],
-          sources: [{ id: 's1', name: 'GridSensor', kind: 'sensor', active: true, offset: 0, length: 4 }],
+          auto: { running: false, intervalMs: 1000 },
+          lastPush: null,
+          matchAlgorithm: 'gte',
+          sources: [{ id: 's1', name: 'GridSensor', type: 'sensor', active: true, region: { offset: 0, length: 4 } }],
         },
       },
       // rust-1 RE works, PE is unreachable -> degrades cleanly per-instance
-      'https://rust-1.re.invalid:5801/api/engine/clock': { status: 200, data: { lamport: 42 } },
+      'https://rust-1.re.invalid:5801/api/engine/clock': {
+        status: 200,
+        data: { instance: '019a0000-0000-7000-8000-000000000002', lamport: 42, commit: 42, step: -1, headers: [] },
+      },
       'https://rust-1.re.invalid:5801/api/machines': { status: 200, data: [] },
-      'https://rust-1.re.invalid:5801/api/engine/active': { status: 200, data: { machines: [] } },
+      'https://rust-1.re.invalid:5801/api/engine/active': { status: 200, data: { activeEvents: [] } },
       'https://rust-1.pe.invalid:5800/api/state': new Error('ECONNREFUSED'),
     });
 
@@ -97,7 +110,7 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
     expect(cpp.reClock).toBe(42);
     expect(cpp.machineCount).toBe(3);
     expect(cpp.machinesByCategory).toEqual({ energy: 2, health: 1 });
-    expect(cpp.activeEventCount).toBe(1);
+    expect(cpp.activeEventCount).toBe(2);
     expect(cpp.justMatchedCount).toBe(1);
     expect(cpp.peStep).toBe(19);
     expect(cpp.perceptionDimension).toBe(8);
@@ -119,9 +132,12 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
     expect(calls.some((u) => u.includes('ts-1'))).toBe(false);
   });
 
-  it('returns per-instance machines, regions, active/matched events, and ISRE history; rejects invalid/unknown/stopped', async () => {
-    const { client } = stubHttp({
-      'https://cpp-1.re.invalid:5301/api/engine/clock': { status: 200, data: { lamport: 12 } },
+  it('reads /api/engine/isre-history from the latest 25-step window with sparse nonZero entries and surfaces route errors', async () => {
+    const { client, calls } = stubHttp({
+      'https://cpp-1.re.invalid:5301/api/engine/clock': {
+        status: 200,
+        data: { instance: '019a0000-0000-7000-8000-000000000001', lamport: 41, commit: 41, step: 40, headers: [] },
+      },
       'https://cpp-1.re.invalid:5301/api/machines': {
         status: 200,
         data: [
@@ -132,24 +148,55 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
       'https://cpp-1.re.invalid:5301/api/engine/active': {
         status: 200,
         data: {
-          machines: [{ name: 'Alpha', activeEvents: [{ id: 'ev-1' }], justMatchedEvents: [{ id: 'ev-2' }] }],
+          activeEvents: [
+            { machineId: 'm-a', sequenceId: 'seq-alpha', vector: { id: 'ev-1', isActive: true, wasJustMatched: false } },
+            { machineId: 'm-a', sequenceId: 'seq-alpha', vector: { id: 'ev-2', isActive: true, wasJustMatched: true } },
+          ],
         },
       },
-      'https://cpp-1.re.invalid:5301/api/isre/history?limit=25': {
+      // Real SURFACE_SPEC route & sparse trajectory shape:
+      // step=40 -> from=max(0, 40-24)=16, limit=25
+      'https://cpp-1.re.invalid:5301/api/engine/isre-history?from=16&limit=25': {
         status: 200,
-        data: { entries: [{ step: 7, lamport: 12, activeCount: 1, matchedCount: 1, nonZeroCells: 3 }] },
+        data: {
+          history: [
+            { stepNumber: 39, length: 256, nonZero: [{ index: 0, value: 1 }] },
+            { stepNumber: 40, length: 256, nonZero: [{ index: 0, value: 1 }, { index: 3, value: 0.5 }] },
+          ],
+        },
       },
+      // rust-1 has step=-1 (before first step) and returns 500 on isre-history -> surfaces reError, no limit query param
+      'https://rust-1.re.invalid:5801/api/engine/clock': {
+        status: 200,
+        data: { instance: '019a0000-0000-7000-8000-000000000002', lamport: 0, commit: 0, step: -1, headers: [] },
+      },
+      'https://rust-1.re.invalid:5801/api/machines': { status: 200, data: [] },
+      'https://rust-1.re.invalid:5801/api/engine/active': { status: 200, data: { activeEvents: [] } },
+      'https://rust-1.re.invalid:5801/api/engine/isre-history': { status: 500, data: { error: 'boom' } },
     });
 
     const panel = new UniversePanel(client, () => REGISTRY);
     const res = await panel.machines('cpp-1');
     expect(res.readOnly).toBe(true);
+    expect(res.reError).toBeNull();
+    expect(calls).toContain('https://cpp-1.re.invalid:5301/api/engine/isre-history?from=16&limit=25');
     expect(res.machines.map((m) => m.name)).toEqual(['Alpha', 'Bravo']);
     expect(res.machines[0].input).toEqual({ offset: 0, length: 6 });
     expect(res.machines[0].output).toEqual({ offset: 0, length: 3 });
-    expect(res.machines[0].activeEvents).toEqual([{ eventId: 'ev-1' }]);
-    expect(res.machines[0].justMatchedEvents).toEqual([{ eventId: 'ev-2' }]);
-    expect(res.isreHistory).toEqual([{ step: 7, lamport: 12, activeCount: 1, matchedCount: 1, nonZeroCells: 3 }]);
+    expect(res.machines[0].activeEvents).toEqual([
+      { eventId: 'ev-1', sequenceId: 'seq-alpha' },
+      { eventId: 'ev-2', sequenceId: 'seq-alpha' },
+    ]);
+    expect(res.machines[0].justMatchedEvents).toEqual([{ eventId: 'ev-2', sequenceId: 'seq-alpha' }]);
+    expect(res.isreHistory).toEqual([
+      { stepNumber: 39, length: 256, nonZero: [{ index: 0, value: 1 }], nonZeroCells: 1 },
+      { stepNumber: 40, length: 256, nonZero: [{ index: 0, value: 1 }, { index: 3, value: 0.5 }], nonZeroCells: 2 },
+    ]);
+
+    const rustRes = await panel.machines('rust-1');
+    expect(calls).toContain('https://rust-1.re.invalid:5801/api/engine/isre-history');
+    expect(rustRes.isreHistory).toEqual([]);
+    expect(rustRes.reError).toContain('RE ISRE history: HTTP 500');
 
     await expect(panel.machines('../bad')).rejects.toMatchObject({ status: 400 });
     await expect(panel.machines('missing-1')).rejects.toMatchObject({ status: 404 });
@@ -160,11 +207,11 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
     const { client } = stubHttp({
       'https://cpp-1.pe.invalid:5300/api/state': {
         status: 200,
-        data: { stepCount: 5, perceptionDimension: 4, assembledVector: [0, 0.75, 0, 1] },
+        data: { globalStep: 5, perceptionDimension: 4, assembledVector: [0, 0.75, 0, 1] },
       },
       'https://cpp-1.pe.invalid:5300/api/sources': {
         status: 200,
-        data: { sources: [{ id: 'src-1', name: 'Meter', kind: 'sensor', active: true, offset: 1, length: 2 }] },
+        data: { sources: [{ id: 'src-1', name: 'Meter', type: 'sensor', active: true, region: { offset: 1, length: 2 } }] },
       },
     });
 
@@ -176,14 +223,16 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
     expect(res.nonZeroCells).toBe(2);
     expect(res.sources).toHaveLength(1);
     expect(res.sources[0].name).toBe('Meter');
+    expect(res.sources[0].offset).toBe(1);
+    expect(res.sources[0].length).toBe(2);
   });
 
   it('enforces strictly read-only HTTP routes (GET allowed; POST/PUT/PATCH/DELETE return 405 without touching engines)', async () => {
     const { client, calls } = stubHttp({
-      'https://cpp-1.re.invalid:5301/api/engine/clock': { status: 200, data: { lamport: 1 } },
+      'https://cpp-1.re.invalid:5301/api/engine/clock': { status: 200, data: { instance: 'u1', lamport: 1, commit: 1, step: -1, headers: [] } },
       'https://cpp-1.re.invalid:5301/api/machines': { status: 200, data: [] },
-      'https://cpp-1.re.invalid:5301/api/engine/active': { status: 200, data: {} },
-      'https://cpp-1.pe.invalid:5300/api/state': { status: 200, data: { assembledVector: [] } },
+      'https://cpp-1.re.invalid:5301/api/engine/active': { status: 200, data: { activeEvents: [] } },
+      'https://cpp-1.pe.invalid:5300/api/state': { status: 200, data: { globalStep: 0, perceptionDimension: 0, assembledVector: [], sources: [] } },
     });
 
     const app = express();

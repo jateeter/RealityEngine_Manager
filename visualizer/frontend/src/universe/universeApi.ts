@@ -37,13 +37,16 @@ export interface UniverseSourceSummary {
   length: number;
 }
 
+export interface UniverseSparseCell {
+  index: number;
+  value: number;
+}
+
 export interface UniverseIsreHistoryEntry {
-  step: number;
-  lamport: number | null;
-  activeCount: number;
-  matchedCount: number;
+  stepNumber: number;
+  length: number;
+  nonZero: UniverseSparseCell[];
   nonZeroCells: number;
-  timestamp?: string;
 }
 
 export interface UniverseInstanceSummary {
