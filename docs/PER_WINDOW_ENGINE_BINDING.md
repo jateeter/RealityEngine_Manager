@@ -17,7 +17,7 @@ used to switch a bound window. Instance headers are routing, not authorization.
 WebSockets use current-origin `/ws?instance=<id>`. The backend opens one SSE upstream
 per viewed instance, reference-counts viewers, closes it after the last viewer, and
 fences callbacks from replaced connections. A global default change affects only
-unbound viewers. Registry removal/stopped state closes the affected stream;
+unbound viewers. A nonempty registry snapshot removing an instance, or a stopped tombstone, closes its stream;
 universe change notifications still reach unavailable windows. Use
 `GET /api/engine-streams` for viewer counts, not as a control surface.
 
@@ -52,3 +52,14 @@ backend fixture listener; ordinary deployment binding remains unchanged. Configu
 `VIZ_BACKEND_URL` and `VIZ_FRONTEND_PORT` for the frontend proxy; a TLS lane refuses a
 plaintext backend override. Preserve failed run logs and record the exact source
 commits and native artifact hashes in acceptance evidence.
+
+## Empty-registry continuity decision (review of a00debf)
+
+The guard from commit `a00debf` is retained. A bare `{instances: []}` can be a
+transient/stale registry write, so it preserves the last known list and active
+legacy default, just like an outage. It does not prove authoritative deletion.
+Nonempty replacement lists still remove missing IDs and stopped tombstones refuse
+routing/close their streams. To represent the last instance stopping, publish its
+stopped tombstone; an empty list alone will not clear cached inventory. Explicit
+bindings never fall back to another instance. `registrySnapshot.test.ts` covers
+empty/missing/malformed snapshots, partial removal and stopped tombstones.

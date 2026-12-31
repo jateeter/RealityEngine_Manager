@@ -1,3 +1,4 @@
+import { acceptedRegistryInstances } from './registrySnapshot.js';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
@@ -155,9 +156,9 @@ async function syncRegistry(): Promise<void> {
     const res = await axios.get(RE_REGISTRY_URL, { timeout: 3000 });
     const data = res.data as { instances?: EngineInstance[]; services?: Record<string, { url?: string }> };
     if (data.services && typeof data.services === 'object') registryServices = data.services;
-    // An authoritative empty instance registry means deregistered, not outage.
-    if (!Array.isArray(data.instances)) return;
-    const fresh = data.instances;
+    // Preserve a00debf: empty snapshots may be transient/stale writes.
+    const fresh = acceptedRegistryInstances(data.instances);
+    if (!fresh) return;
     const changed = JSON.stringify(engineInstances) !== JSON.stringify(fresh);
     engineInstances = fresh;
     if (!activeEngineId && engineInstances.length > 0) {
