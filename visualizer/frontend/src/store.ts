@@ -1,3 +1,4 @@
+import { readWindowInstance, writeWindowInstance, boundSocketUrl } from './windowBinding';
 import { create } from 'zustand';
 import { Machine } from './types';
 import { api } from './api';
@@ -7,7 +8,7 @@ import type { FilterNodeType } from './components/graphFilters';
 import { ALL_FILTER_NODE_TYPES } from './components/graphFilters';
 import type { ThemeId } from './styles/themes/index';
 import type { MachineSelections, SelectedMachine } from './machineSelection';
-import { loadSelections, saveSelections, selectedIds, NO_ENGINE } from './machineSelection';
+import { loadSelections, loadEngineSelection, saveEngineSelection, selectedIds, NO_ENGINE } from './machineSelection';
 
 // ── Visualizer settings ───────────────────────────────────────────────────────
 
@@ -123,17 +124,22 @@ export const useVisualizerStore = create<VisualizerState>((set, get) => ({
   selectedDomains: [...DOMAIN_ORDER],
   graphFilters: { ...DEFAULT_GRAPH_FILTERS },
   settings: { ...DEFAULT_SETTINGS },
-  activeEngineId: null,
-  machineSelections: loadSelections(),
+  activeEngineId: readWindowInstance(),
+  machineSelections: { ...loadSelections(), ...(readWindowInstance() ? { [readWindowInstance()!]: loadEngineSelection(readWindowInstance()) } : {}) },
 
-  setActiveEngineId: (id) => set(state => (
-    state.activeEngineId === id ? {} : { activeEngineId: id }
-  )),
+  setActiveEngineId: (id) => {
+    writeWindowInstance(id);
+    if (get().activeEngineId === id) return;
+    set(state => ({ activeEngineId: id, machines: [], currentMachine: null, currentMachineId: null,
+      graphZoomState: null, machinesVersion: state.machinesVersion + 1,
+      machineSelections: { ...state.machineSelections, [id ?? NO_ENGINE]: loadEngineSelection(id) } }));
+    window.dispatchEvent(new CustomEvent('re:engine-switched', { detail: { id } }));
+  },
   // A change narrows every view: they refetch on machinesVersion (#307).
   setMachineSelection: (machines) => set(state => {
     const key = state.activeEngineId ?? NO_ENGINE;
     const machineSelections = { ...state.machineSelections, [key]: machines };
-    saveSelections(machineSelections);
+    saveEngineSelection(state.activeEngineId, machines);
     return { machineSelections, machinesVersion: state.machinesVersion + 1 };
   }),
 
@@ -155,12 +161,13 @@ export const useVisualizerStore = create<VisualizerState>((set, get) => ({
   },
 
   connectWebSocket: () => {
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${wsProto}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
+    get().ws?.close();
+    const ws = new WebSocket(boundSocketUrl());
 
     ws.onerror = (error) => { console.error('WebSocket error:', error); };
-    ws.onmessage = (_event) => { /* step updates handled by MachineGraphView directly */ };
+    ws.onmessage = (event) => {
+      try { if (['engines-changed', 'engine-unavailable'].includes(JSON.parse(event.data).type)) window.dispatchEvent(new Event('re:engines-changed')); } catch { /* non-JSON frame */ }
+    };
 
     (window as any).realityEngineWS = ws;
     set({ ws });

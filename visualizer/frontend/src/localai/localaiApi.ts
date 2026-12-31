@@ -1,9 +1,9 @@
 // The localAI panel's client (RealityEngine_Manager#298): the backend's
 // /api/localai-panel routes, never localAI itself.
 
-import axios from 'axios';
+import { createBoundHttp } from '../windowBinding';
 
-const http = axios.create({ timeout: 320_000, validateStatus: () => true });
+const http = createBoundHttp({ timeout: 320_000, validateStatus: () => true });
 
 export type Collection = 'localai_docs' | 'health_docs';
 export const COLLECTIONS: Collection[] = ['localai_docs', 'health_docs'];

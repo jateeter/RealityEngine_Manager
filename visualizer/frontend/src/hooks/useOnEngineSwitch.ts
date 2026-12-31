@@ -14,12 +14,13 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { readWindowInstance } from '../windowBinding';
 import type { RefObject } from 'react';
 
 export const ENGINE_SWITCHED_EVENT = 're:engine-switched';
 
 export function useOnEngineSwitch(onSwitch: (engineId: string | null) => void): RefObject<string | null> {
-  const activeEngineRef = useRef<string | null>(null);
+  const activeEngineRef = useRef<string | null>(readWindowInstance());
   const onSwitchRef = useRef(onSwitch);
   useEffect(() => { onSwitchRef.current = onSwitch; }, [onSwitch]);
 

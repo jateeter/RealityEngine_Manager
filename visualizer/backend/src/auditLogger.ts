@@ -64,6 +64,10 @@ export function auditMiddleware(cfg: AuditConfig) {
           path:        req.path,
           status,
           duration_ms: duration,
+          engine_instance: res.locals.engineInstance ?? null,
+          requested_instance: typeof req.headers['x-re-instance'] === 'string' ? req.headers['x-re-instance'].slice(0,128) : null,
+          // Correlation claims, never identity or authorization inputs.
+          mcp_call_id: typeof req.headers['x-mcp-call-id'] === 'string' ? req.headers['x-mcp-call-id'].slice(0,128) : null,
           remote_ip:   ip,
         };
 

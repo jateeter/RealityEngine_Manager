@@ -1,3 +1,5 @@
+import { readWindowInstance } from '../windowBinding';
+import { boundFetch } from '../windowBinding';
 /**
  * PerceptualSpaceView - Visualization of the perceptual space
  *
@@ -46,7 +48,7 @@ export const PerceptualSpaceView: React.FC = () => {
 
   const fetchState = async () => {
     try {
-      const response = await fetch('/api/perceptual-simulation/state');
+      const response = await boundFetch('/api/perceptual-simulation/state');
       const result = await response.json();
 
       if (result.success || result.state) {
@@ -66,6 +68,7 @@ export const PerceptualSpaceView: React.FC = () => {
 
     const handleMessage = (event: MessageEvent) => {
       const data = JSON.parse(event.data);
+      if (data.engineId && data.engineId !== readWindowInstance()) return;
 
       if (data.type === 'perceptual-simulation-stepped') {
         const step = data.step;

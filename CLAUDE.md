@@ -20,6 +20,8 @@ This repo has no TypeScript RE.
 2. It is measured against the voters second: its verdicts are reported against the voters' agreement.
 3. A deviation does not block a release automatically. The owner decides each one case by case, and the decision is recorded on the deviation's issue and in the release notes.
 
+Per-window RE/PE routing and secure MCP companion: [docs/PER_WINDOW_ENGINE_BINDING.md](docs/PER_WINDOW_ENGINE_BINDING.md). Windows select locally through URL/sessionStorage; legacy global REST selection remains for unbound clients.
+
 ## Codebase Map
 
 - `visualizer/backend/src/`: Express backend, instance registry client, runtime proxying, audit logging, WebSocket bridge, and MQTT proxy endpoints.

@@ -7,6 +7,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EngineSwitcher, RUNTIME_COLOURS } from '../EngineSwitcher';
 import { api } from '../../api';
+import { useVisualizerStore } from '../../store';
 import type { EngineInstance } from '../../types';
 
 const inst = (id: string, runtime: string, extra: Partial<EngineInstance> = {}): EngineInstance => ({
@@ -22,6 +23,8 @@ const INSTANCES = [
 ];
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/?instance=cpp-1');
+  useVisualizerStore.setState({ activeEngineId: 'cpp-1' });
   vi.spyOn(api, 'getEngines').mockResolvedValue({ instances: INSTANCES, activeId: 'cpp-1' } as never);
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
 });
@@ -48,7 +51,9 @@ describe('EngineSwitcher', () => {
     fireEvent.click(row);
     expect(setActive).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('engine-row-rust-1'));
-    expect(setActive).toHaveBeenCalledWith('rust-1');
+    expect(setActive).not.toHaveBeenCalled();
+    expect(useVisualizerStore.getState().activeEngineId).toBe('rust-1');
+    expect(new URL(window.location.href).searchParams.get('instance')).toBe('rust-1');
   });
 
   it('rust and go have runtime colours', () => {

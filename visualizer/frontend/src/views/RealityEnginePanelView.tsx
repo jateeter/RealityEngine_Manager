@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useVisualizerStore } from '../store';
 import { Machine, HealthStatus, EngineActive, PEState } from '../types';
@@ -41,6 +42,7 @@ interface SurfaceStatus {
 }
 
 function useSurfaceStatus(): SurfaceStatus {
+  const instanceId = useVisualizerStore(s => s.activeEngineId);
   const [status, setStatus] = useState<SurfaceStatus>({
     reHealth: null, peHealth: null, peState: null, engineActive: null,
     reError: false, peError: false,
@@ -48,13 +50,14 @@ function useSurfaceStatus(): SurfaceStatus {
 
   useEffect(() => {
     let cancelled = false;
+    setStatus({ reHealth: null, peHealth: null, peState: null, engineActive: null, reError: false, peError: false });
 
     const poll = async () => {
       const [reH, peH, peS, eng] = await Promise.allSettled([
-        fetch('/api/health').then(r => r.json()),
-        fetch('/api/pe/health').then(r => r.json()),
-        fetch('/api/pe/state').then(r => r.json()),
-        fetch('/api/engine/active').then(r => r.json()),
+        boundFetch('/api/health').then(r => r.json()),
+        boundFetch('/api/pe/health').then(r => r.json()),
+        boundFetch('/api/pe/state').then(r => r.json()),
+        boundFetch('/api/engine/active').then(r => r.json()),
       ]);
 
       if (cancelled) return;
@@ -72,7 +75,7 @@ function useSurfaceStatus(): SurfaceStatus {
     poll();
     const id = setInterval(poll, STATUS_POLL_MS);
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
+  }, [instanceId]);
 
   return status;
 }

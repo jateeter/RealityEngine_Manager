@@ -1,3 +1,4 @@
+import { boundFetch } from '../windowBinding';
 /**
  * LoadMachinesModal — interactive multi-domain corpus ingest into the
  * currently active RE/PE engine (Manager#31 Phase 3).
@@ -73,7 +74,7 @@ export function LoadMachinesModal({ onClose }: LoadMachinesModalProps) {
 
   const refreshCatalog = useCallback(async () => {
     try {
-      const r = await fetch('/api/corpus/tree');
+      const r = await boundFetch('/api/corpus/tree');
       if (!r.ok) throw new Error(`corpus tree: HTTP ${r.status}`);
       setCatalog(await r.json());
       setCatalogError(null);
@@ -84,7 +85,7 @@ export function LoadMachinesModal({ onClose }: LoadMachinesModalProps) {
 
   useEffect(() => {
     refreshCatalog();
-    fetch('/api/engines')
+    boundFetch('/api/engines')
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         const instances = d?.instances ?? [];
@@ -117,7 +118,7 @@ export function LoadMachinesModal({ onClose }: LoadMachinesModalProps) {
     setSummary(null);
     try {
       const body = { ...selectionToRequest(sel), bootstrapPeSources: bootstrapPe, allEngines };
-      const r = await fetch('/api/corpus/load', {
+      const r = await boundFetch('/api/corpus/load', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -129,7 +130,7 @@ export function LoadMachinesModal({ onClose }: LoadMachinesModalProps) {
       notifyMachinesChanged();
       // Refresh machine list + catalog loaded-annotations for the app.
       try {
-        const m = await fetch('/api/machines');
+        const m = await boundFetch('/api/machines');
         if (m.ok) setMachines((await m.json()).machines ?? []);
       } catch { /* engine list refresh is best-effort */ }
       await refreshCatalog();
