@@ -46,9 +46,9 @@ describe('window-owned engine binding', () => {
     writeWindowInstance('lsp-1'); pending[3]({}); await expect(bound).rejects.toThrow('Superseded');
   });
   it('classifies the request pathname only: a query or fragment naming a universe route stays bound (#502 review)', async () => {
-    for (const u of ['/api/universe', '/api/universe/lsp-1/machines', 'https://localhost:3001/api/universe?x=1', '/api/engines?all=1', '/api/engine/go-1/clock', new URL('https://h/api/universe'), new Request('https://h/api/universe/go-1/perception')])
+    for (const u of ['/api/universe', '/api/universe/lsp-1/machines', 'https://localhost:3001/api/universe?x=1', '/api/engines?all=1', '/api/engine/go-1/clock', '/api/localai-panel', '/api/localai-panel/documents?collection=x', new URL('https://h/api/universe'), new Request('https://h/api/universe/go-1/perception')])
       expect(universeRequest(u as any), String(u)).toBe(true);
-    for (const u of ['/api/pe/state?returnTo=/api/universe', '/api/pe/state#/api/universe', '/api/universes', '/x/api/universe', '/api/engine/go-1/clock/extra', new Request('https://h/api/pe/state?u=/api/engines')])
+    for (const u of ['/api/pe/state?returnTo=/api/universe', '/api/pe/state#/api/universe', '/api/universes', '/x/api/universe', '/api/localai-panelx', '/api/localai', '/api/pe/state?u=/api/localai-panel', '/api/engine/go-1/clock/extra', new Request('https://h/api/pe/state?u=/api/engines')])
       expect(universeRequest(u as any), String(u)).toBe(false);
     writeWindowInstance('cpp-1'); let done: ((r: any) => void) | undefined;
     const client = createBoundHttp({ adapter: config => new Promise(resolve => { done = data => resolve({ data, status: 200, statusText: 'OK', headers: {}, config }); }) });

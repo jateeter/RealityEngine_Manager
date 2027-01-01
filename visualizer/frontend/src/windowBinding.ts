@@ -26,6 +26,8 @@ const UNIVERSE_PATHS = [
   /^\/api\/engines$/,
   /^\/api\/engine\/[^/]+\/(?:health|clock)$/,
   /^\/api\/universe(?:\/.*)?$/,
+  // localAI is one per universe, not per engine (#298), and its panel is in the Universe view.
+  /^\/api\/localai-panel(?:\/.*)?$/,
 ];
 function requestPath(input: string | URL | Request): string | null {
   const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
