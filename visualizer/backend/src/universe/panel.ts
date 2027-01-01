@@ -6,7 +6,8 @@
 // stopped instance.
 
 export interface UniverseHttp {
-  readonly get: (url: string) => Promise<{ status: number; data: any }>;
+  /** timeoutMs overrides the client's default read timeout for this call. */
+  readonly get: (url: string, opts?: { timeoutMs?: number }) => Promise<{ status: number; data: any }>;
 }
 
 export interface UniverseRegistryInstance {
@@ -145,10 +146,10 @@ function stripSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-async function fetchJson(http: UniverseHttp, url: string, label: string): Promise<any> {
+async function fetchJson(http: UniverseHttp, url: string, label: string, timeoutMs?: number): Promise<any> {
   let r: { status: number; data: any };
   try {
-    r = await http.get(url);
+    r = await http.get(url, timeoutMs === undefined ? undefined : { timeoutMs });
   } catch (e: any) {
     throw new Error(`${label}: ${e?.message ?? e}`);
   }
@@ -421,6 +422,14 @@ function countCategories(machines: readonly UniverseMachineEntry[]): Record<stri
  */
 export const UNIVERSE_MACHINES_TTL_MS = 5_000;
 
+/**
+ * The corpus read's own timeout. The small reads (clock, active events, PE
+ * state) keep the client's 10 s; 24 MB per engine did not always arrive in
+ * 10 s on the 16 GB MacBook under load, while the frontend already gives the
+ * same reads 30 s (universeApi.ts).
+ */
+export const UNIVERSE_MACHINES_TIMEOUT_MS = 30_000;
+
 interface MachinesEntry {
   at: number | null; // null while in flight
   promise: Promise<any>;
@@ -448,7 +457,7 @@ export class UniversePanel {
     const hit = this.machinesCache.get(url);
     if (hit && (hit.at === null || this.clock() - hit.at < this.machinesTtlMs)) return hit.promise;
     const entry: MachinesEntry = { at: null, promise: Promise.resolve(null) };
-    entry.promise = fetchJson(this.http, url, 'RE machines').then(
+    entry.promise = fetchJson(this.http, url, 'RE machines', UNIVERSE_MACHINES_TIMEOUT_MS).then(
       (data) => {
         if (this.machinesCache.get(url) === entry) entry.at = this.clock();
         return data;

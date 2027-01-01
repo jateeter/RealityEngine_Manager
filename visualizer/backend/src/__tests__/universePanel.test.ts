@@ -339,6 +339,20 @@ describe('UniversePanel corpus reads are shared (#393 live run, 2027-01-01)', ()
     expect((await second).reError).toBeNull();
   });
 
+  it('gives the corpus read its own 30 s timeout and leaves the small reads on the default', async () => {
+    const seen: Array<[string, number | undefined]> = [];
+    const client: UniverseHttp = {
+      get: async (url, opts) => {
+        seen.push([url.replace(RE, ''), opts?.timeoutMs]);
+        return url.endsWith('/api/machines') ? corpus : { status: 200, data: {} };
+      },
+    };
+    await new UniversePanel(client, () => one).machines('cpp-1');
+    expect(seen.find(([u]) => u === '/api/machines')?.[1]).toBe(30_000);
+    expect(seen.find(([u]) => u === '/api/engine/clock')?.[1]).toBeUndefined();
+    expect(seen.find(([u]) => u === '/api/engine/active')?.[1]).toBeUndefined();
+  });
+
   it('invalidateMachines drops the reused corpus, as a machine-set change must', async () => {
     const { client, calls, pending } = deferredHttp();
     const panel = new UniversePanel(client, () => one);
