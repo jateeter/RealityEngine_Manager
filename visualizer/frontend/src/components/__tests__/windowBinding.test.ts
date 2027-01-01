@@ -30,6 +30,21 @@ describe('window-owned engine binding', () => {
     const current = createBoundHttp({ adapter: async config => ({ data: config.headers.get('X-RE-Instance'), status: 200, statusText: 'OK', headers: {}, config }) });
     expect((await current.get('/api/pe/state')).data).toBe('lsp-1');
   });
+  it('never supersedes cross-instance Universe view reads on a binding switch (#393)', async () => {
+    writeWindowInstance('cpp-1'); const pending: Array<(r: any) => void> = [];
+    const client = createBoundHttp({ adapter: config => new Promise(resolve => { pending.push(data => resolve({ data, status: 200, statusText: 'OK', headers: {}, config })); }) });
+    const calls = ['/api/universe', '/api/universe/lsp-1/machines', '/api/universe/go-1/perception'].map(u => client.get(u));
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    writeWindowInstance('lsp-1'); pending.forEach(done => done({ ok: true }));
+    for (const call of calls) expect((await call).data).toEqual({ ok: true });
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    writeWindowInstance('cpp-1'); const late = boundFetch('/api/universe?x=1'); writeWindowInstance('lsp-1');
+    await expect(late).resolves.toBeInstanceOf(Response); expect(fetch).toHaveBeenCalledTimes(1);
+    // A look-alike path is still bound.
+    const other = createBoundHttp({ adapter: config => new Promise(resolve => { pending.push(data => resolve({ data, status: 200, statusText: 'OK', headers: {}, config })); }) });
+    writeWindowInstance('cpp-1'); const bound = other.get('/api/universes'); await vi.waitFor(() => expect(pending).toHaveLength(4));
+    writeWindowInstance('lsp-1'); pending[3]({}); await expect(bound).rejects.toThrow('Superseded');
+  });
   it('scopes direct fetches without losing caller headers', async () => {
     writeWindowInstance('cpp-1'); const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
     await boundFetch('/api/pe/state', { headers: { 'X-Test': 'yes' } });

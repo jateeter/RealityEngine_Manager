@@ -36,10 +36,16 @@ test.describe('Universe view (#393)', () => {
     const registered: RegistryInstance[] = regBody.instances ?? [];
     expect(registered.length).toBeGreaterThan(0);
 
-    // 405 read-only enforcement on every Universe route
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-      const denied = await request.fetch(`${VIZ_API}/api/universe`, { method });
-      expect(denied.status(), `${method} /api/universe must return 405`).toBe(405);
+    // 405 read-only enforcement on every Universe route, including the per-instance reads
+    const readOnlyPaths = ['/api/universe', ...registered.flatMap(i => [
+      `/api/universe/${encodeURIComponent(i.id)}/machines`,
+      `/api/universe/${encodeURIComponent(i.id)}/perception`,
+    ])];
+    for (const path of readOnlyPaths) {
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+        const denied = await request.fetch(`${VIZ_API}${path}`, { method });
+        expect(denied.status(), `${method} ${path} must return 405`).toBe(405);
+      }
     }
 
     const ovRes = await request.get(`${VIZ_API}/api/universe`);
@@ -62,6 +68,8 @@ test.describe('Universe view (#393)', () => {
       expect(machines.reError, `${inst.id} /machines reError`).toBeNull();
       expect(machines.machines.length).toBe(inst.machineCount);
       expect(Array.isArray(machines.isreHistory)).toBe(true);
+      // Non-vacuous: a live universe has committed steps, so every running RE has history.
+      expect(machines.isreHistory.length, `${inst.id} has no ISRE history; the universe must have committed steps`).toBeGreaterThan(0);
       for (const entry of machines.isreHistory) {
         expect(typeof entry.stepNumber).toBe('number');
         expect(typeof entry.length).toBe('number');

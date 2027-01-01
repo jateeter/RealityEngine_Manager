@@ -19,7 +19,12 @@ export function writeWindowInstance(id: string | null): void {
   try { if (id === null) window.sessionStorage.removeItem(WINDOW_INSTANCE_KEY); else window.sessionStorage.setItem(WINDOW_INSTANCE_KEY, valid(id)); } catch { /* private mode */ }
 }
 export function instanceHeaders(id = readWindowInstance()): Record<string, string> { return id ? { [BINDING_HEADER]: id } : {}; }
-const universeRequest = (url: string) => /\/api\/engines(?:\?|$)/.test(url) || /\/api\/engine\/[^/]+\/(health|clock)(?:\?|$)/.test(url);
+// Cross-instance reads: answered for every engine, so a binding switch never supersedes them.
+// Keep in step with the backend's binding bypass (universe routes, Manager#500).
+const universeRequest = (url: string) =>
+  /\/api\/engines(?:\?|$)/.test(url)
+  || /\/api\/engine\/[^/]+\/(health|clock)(?:\?|$)/.test(url)
+  || /\/api\/universe(?:[/?]|$)/.test(url);
 export function createBoundHttp(config: AxiosRequestConfig = {}) {
   const client = axios.create(config);
   client.interceptors.request.use(request => {
