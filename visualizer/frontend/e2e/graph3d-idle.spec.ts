@@ -51,10 +51,20 @@ test.describe('3D machine graph idles (#504)', () => {
     expect(await framesOver(page, 3_000), 'no frames over 3 s of idle').toBe(0);
 
     // Input on the canvas resumes it (hover picking and orbit run in the loop).
+    // Counted from before the input: headless Chromium's software GL draws
+    // this scene at ~2 fps, so its frames land during the moves themselves,
+    // and a window opened after them can see none (traced: resume at input,
+    // pause 3 s after it). The counter accumulates, so a frame drawn while
+    // awake still counts when read after the loop has paused again.
     const box = (await host.boundingBox())!;
+    const beforeInput = await renderedFrames(page);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 });
-    expect(await framesOver(page, 500), 'frames after pointer input').toBeGreaterThan(0);
+    await expect.poll(async () => (await renderedFrames(page)) - beforeInput, {
+      message: 'frames after pointer input',
+      timeout: 10_000,
+      intervals: [100],
+    }).toBeGreaterThan(0);
 
     // And it pauses again.
     await expect.poll(() => framesOver(page, 1_000), {
