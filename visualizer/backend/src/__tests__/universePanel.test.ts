@@ -268,3 +268,142 @@ describe('UniversePanel (RealityEngine_Manager#393)', () => {
     }
   });
 });
+
+describe('UniversePanel corpus reads are shared (#393 live run, 2027-01-01)', () => {
+  // Each engine's GET /api/machines is the whole corpus (24 MB per engine at
+  // 1605 machines). Fetched once per caller, a Universe view refresh pulled it
+  // several times per engine and the small reads behind it timed out.
+  const RE = 'https://cpp-1.re.invalid:5301';
+  const one = [REGISTRY[0]];
+
+  function deferredHttp() {
+    const calls: string[] = [];
+    const pending: Array<{ url: string; resolve: (v: { status: number; data: any }) => void; reject: (e: Error) => void }> = [];
+    const client: UniverseHttp = {
+      get: (url: string) => {
+        calls.push(url);
+        if (url.endsWith('/api/machines')) {
+          return new Promise((resolve, reject) => pending.push({ url, resolve, reject }));
+        }
+        return Promise.resolve({ status: 200, data: url.endsWith('/api/engine/clock') ? { step: 3, lamport: 9 } : {} });
+      },
+    };
+    return { client, calls, pending };
+  }
+  const machinesCalls = (calls: string[]) => calls.filter((u) => u === `${RE}/api/machines`).length;
+  const corpus = { status: 200, data: [{ id: 'm1', name: 'Alpha', metadata: { category: 'energy' } }] };
+
+  it('concurrent overview and per-instance reads share one in-flight fetch per engine', async () => {
+    const { client, calls, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one);
+    const reads = [panel.overview(), panel.machines('cpp-1'), panel.machines('cpp-1')];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(machinesCalls(calls)).toBe(1);
+    pending[0].resolve(corpus);
+    const [ov, m1, m2] = await Promise.all(reads) as [any, any, any];
+    expect(ov.instances[0].machineCount).toBe(1);
+    expect(m1.machineCount).toBe(1);
+    expect(m2.machines.map((m: any) => m.name)).toEqual(['Alpha']);
+  });
+
+  it('reuses a fetched corpus within the TTL and refetches after it', async () => {
+    let now = 1_000;
+    const { client, calls, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one, undefined, 5_000, () => now);
+    const first = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    pending[0].resolve(corpus);
+    await first;
+    now += 4_999;
+    await panel.machines('cpp-1');
+    expect(machinesCalls(calls)).toBe(1);
+    now += 1;
+    const third = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(machinesCalls(calls)).toBe(2);
+    pending[1].resolve(corpus);
+    await third;
+  });
+
+  it('does not reuse a failed fetch', async () => {
+    const { client, calls, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one);
+    const first = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    pending[0].reject(new Error('timeout of 10000ms exceeded'));
+    expect((await first).reError).toContain('RE machines: timeout of 10000ms exceeded');
+    const second = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(machinesCalls(calls)).toBe(2);
+    pending[1].resolve(corpus);
+    expect((await second).reError).toBeNull();
+  });
+
+  it('gives the corpus read its own 30 s timeout and leaves the small reads on the default', async () => {
+    const seen: Array<[string, number | undefined]> = [];
+    const client: UniverseHttp = {
+      get: async (url, opts) => {
+        seen.push([url.replace(RE, ''), opts?.timeoutMs]);
+        return url.endsWith('/api/machines') ? corpus : { status: 200, data: {} };
+      },
+    };
+    await new UniversePanel(client, () => one).machines('cpp-1');
+    expect(seen.find(([u]) => u === '/api/machines')?.[1]).toBe(30_000);
+    expect(seen.find(([u]) => u === '/api/engine/clock')?.[1]).toBeUndefined();
+    expect(seen.find(([u]) => u === '/api/engine/active')?.[1]).toBeUndefined();
+  });
+
+  it('releases retired endpoints: registry replacements never accumulate corpora (Codex review of #502)', async () => {
+    // Codex's regression: the one cpp-1 endpoint replaced eight times, the clock
+    // advanced past the TTL each time, machines('cpp-1') after each update.
+    let now = 1_000;
+    let registry = [{ ...REGISTRY[0] }];
+    const client: UniverseHttp = {
+      get: async (url) => (url.endsWith('/api/machines') ? corpus : { status: 200, data: {} }),
+    };
+    const timers: Array<() => void> = [];
+    const panel = new UniversePanel(client, () => registry, undefined, 5_000, () => now, (fn) => { timers.push(fn); });
+    for (let i = 0; i < 8; i++) {
+      registry = [{ ...REGISTRY[0], re_url: `https://cpp-1.re.invalid:${6000 + i}` }];
+      expect((await panel.machines('cpp-1')).machineCount).toBe(1);
+      expect(panel.machinesCacheSize).toBe(1);
+      now += 6_000;
+    }
+    // And an idle panel drops the last one when its timer fires.
+    timers.forEach((fn) => fn());
+    expect(panel.machinesCacheSize).toBe(0);
+  });
+
+  it('the TTL timer leaves a newer entry for the same endpoint alone', async () => {
+    let now = 1_000;
+    const timers: Array<() => void> = [];
+    const { client, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one, undefined, 5_000, () => now, (fn) => { timers.push(fn); });
+    const first = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    pending[0].resolve(corpus);
+    await first;
+    panel.invalidateMachines();
+    const second = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    timers[0](); // the first entry's timer, firing while the second is in flight
+    expect(panel.machinesCacheSize).toBe(1);
+    pending[1].resolve(corpus);
+    await second;
+  });
+
+  it('invalidateMachines drops the reused corpus, as a machine-set change must', async () => {
+    const { client, calls, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one);
+    const first = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    pending[0].resolve(corpus);
+    await first;
+    panel.invalidateMachines();
+    const second = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(machinesCalls(calls)).toBe(2);
+    pending[1].resolve(corpus);
+    await second;
+  });
+});

@@ -23,6 +23,7 @@ import { mountKlinePanel } from './klines/http.js';
 import { VerificationPolicyStore, mountAauthVerificationPolicy, policyFromEnv, verifiersFromEnv } from './aauth/verificationPolicy.js';
 import { mountLocalAiPanel } from './localai/http.js';
 import { mountUniversePanel } from './universe/http.js';
+import type { UniversePanel } from './universe/panel.js';
 import { acsAskOptionsFromEnv, acsPolicyFromEnv, acsVoteOrchestratorEnabled, mountAcsGuardian } from './acs/http.js';
 import { clockRequestHeaders, presentsClock, relayClock } from './clockRelay.js';
 import { addInstance, removeInstance, isLoadableRuntime, isFollowerId, launchConfig, LOADABLE_RUNTIMES } from './engineLaunch.js';
@@ -334,7 +335,12 @@ function invalidate(prefix: string): void {
 function invalidateMachines(): void {
   invalidate('machines:');
   invalidate('machine-graph');
+  universePanel?.invalidateMachines();
 }
+
+// Assigned where the Universe routes are mounted, below; invalidateMachines
+// drops its per-engine corpus reads too.
+let universePanel: UniversePanel | null = null;
 
 setInterval(() => {
   const cutoff = Date.now() - CACHE_TTL_MS;
@@ -1107,7 +1113,7 @@ mountLocalAiPanel(app, () => registryServices);
 // ── Universe view (RealityEngine_Manager#393) ─────────────────────────────────
 // Strictly read-only side-by-side overview of every engine in the instance
 // registry: corpus, input space, reality events and ISRE history over lane TLS.
-mountUniversePanel(app, () => engineInstances);
+universePanel = mountUniversePanel(app, () => engineInstances);
 
 // ── OWASP ACS v0.1.5 Guardian (RealityEngine_CI#928, Manager#382–#388) ───────
 // The 5-of-5 vote orchestrator is opt-in (RE_ACS_VOTE_ORCHESTRATOR=on; owner,

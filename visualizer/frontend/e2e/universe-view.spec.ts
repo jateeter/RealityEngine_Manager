@@ -29,6 +29,11 @@ interface RegistryInstance {
 }
 
 test.describe('Universe view (#393)', () => {
+  // Each engine's corpus read is 24 MB at 1605 machines, and the API test
+  // reads all five in turn: 12-20 s on the 16 GB MacBook under load (#393 live
+  // run, 2027-01-01), so the default 30 s budget was too tight.
+  test.describe.configure({ timeout: 60_000 });
+
   test('backend API aggregates all registered engines read-only and serves live sparse ISRE history', async ({ request }) => {
     const regRes = await request.get(registryUrl());
     expect(regRes.ok(), `registry unreachable at ${registryUrl()}`).toBeTruthy();
@@ -36,10 +41,16 @@ test.describe('Universe view (#393)', () => {
     const registered: RegistryInstance[] = regBody.instances ?? [];
     expect(registered.length).toBeGreaterThan(0);
 
-    // 405 read-only enforcement on every Universe route
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-      const denied = await request.fetch(`${VIZ_API}/api/universe`, { method });
-      expect(denied.status(), `${method} /api/universe must return 405`).toBe(405);
+    // 405 read-only enforcement on every Universe route, including the per-instance reads
+    const readOnlyPaths = ['/api/universe', ...registered.flatMap(i => [
+      `/api/universe/${encodeURIComponent(i.id)}/machines`,
+      `/api/universe/${encodeURIComponent(i.id)}/perception`,
+    ])];
+    for (const path of readOnlyPaths) {
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+        const denied = await request.fetch(`${VIZ_API}${path}`, { method });
+        expect(denied.status(), `${method} ${path} must return 405`).toBe(405);
+      }
     }
 
     const ovRes = await request.get(`${VIZ_API}/api/universe`);
@@ -62,6 +73,8 @@ test.describe('Universe view (#393)', () => {
       expect(machines.reError, `${inst.id} /machines reError`).toBeNull();
       expect(machines.machines.length).toBe(inst.machineCount);
       expect(Array.isArray(machines.isreHistory)).toBe(true);
+      // Non-vacuous: a live universe has committed steps, so every running RE has history.
+      expect(machines.isreHistory.length, `${inst.id} has no ISRE history; the universe must have committed steps`).toBeGreaterThan(0);
       for (const entry of machines.isreHistory) {
         expect(typeof entry.stepNumber).toBe('number');
         expect(typeof entry.length).toBe('number');
@@ -108,9 +121,11 @@ test.describe('Universe view (#393)', () => {
     }
 
     // Corpus, input space, reality events & ISRE history, and relocated localAI panel are present
-    await expect(page.getByTestId('universe-corpus-table')).toBeVisible();
-    await expect(page.getByTestId('universe-input-space-section')).toBeVisible();
-    await expect(page.getByTestId('universe-reality-events-section')).toBeVisible();
-    await expect(page.getByTestId('localai-panel')).toBeVisible();
+    // The comparison sections wait for the compared engines' corpora (24 MB
+    // each), so they get the engine cards' 20 s, not expect's default 5 s.
+    await expect(page.getByTestId('universe-corpus-table')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('universe-input-space-section')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('universe-reality-events-section')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('localai-panel')).toBeVisible({ timeout: 20_000 });
   });
 });

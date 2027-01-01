@@ -311,4 +311,23 @@ describe('UniverseView', () => {
     expect(screen.getByTestId('localai-panel')).toBeInTheDocument();
     expect(screen.getByTestId('universe-readonly-badge').textContent).toBe('read-only');
   });
+  it('requests each compared engine\'s corpus once while it is loading (#393 live run, 2027-01-01)', async () => {
+    // Each landing response re-ran the detail effect, which requested every
+    // compared engine whose corpus had not arrived yet again: many concurrent
+    // 24 MB reads per refresh, and the backend's small reads timed out.
+    const release: Array<() => void> = [];
+    const machines = vi.spyOn(universeApi, 'machines').mockImplementation(
+      (id) => new Promise((resolve) => release.push(() => resolve(MACHINES_BY_ID[id]))),
+    );
+    render(<UniverseView />);
+    await waitFor(() => expect(screen.getByTestId('universe-engine-card-cpp-1')).toBeInTheDocument());
+    // Let the perception reads land and every effect they trigger re-run.
+    await new Promise((r) => setTimeout(r, 50));
+    const perId = (id: string) => machines.mock.calls.filter(([x]) => x === id).length;
+    const compared = [...new Set(machines.mock.calls.map(([x]) => x))];
+    expect(compared.length).toBeGreaterThan(0);
+    for (const id of compared) expect(perId(id), `${id} corpus requests in flight`).toBe(1);
+    release.forEach((r) => r());
+    await waitFor(() => expect(screen.getByTestId('universe-corpus-table')).toBeInTheDocument());
+  });
 });

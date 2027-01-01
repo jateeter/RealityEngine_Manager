@@ -14,8 +14,8 @@ import { UniverseError, UniversePanel, type UniverseHttp, type UniverseRegistryI
 const READ_OPTS = { validateStatus: () => true, timeout: 10_000 };
 
 export const axiosUniverseHttp: UniverseHttp = {
-  get: async (url: string) => {
-    const r = await axios.get(url, READ_OPTS);
+  get: async (url: string, opts?: { timeoutMs?: number }) => {
+    const r = await axios.get(url, opts?.timeoutMs === undefined ? READ_OPTS : { ...READ_OPTS, timeout: opts.timeoutMs });
     return { status: r.status, data: r.data };
   },
 };
