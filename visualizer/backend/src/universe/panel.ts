@@ -419,6 +419,11 @@ function countCategories(machines: readonly UniverseMachineEntry[]): Record<stri
  * callers now share one in-flight fetch, and its result is reused for this
  * long. A machine-set change drops it (invalidateMachines), as it drops
  * Manager's other machine caches.
+ *
+ * Nothing outlives its TTL: a settled corpus is released when the TTL runs
+ * out, by a timer and by a sweep on every read. Engines restarting on free
+ * ports therefore never accumulate retired endpoints' corpora (Codex review
+ * of #502: eight replacements retained eight 24 MB corpora).
  */
 export const UNIVERSE_MACHINES_TTL_MS = 5_000;
 
@@ -435,6 +440,12 @@ interface MachinesEntry {
   promise: Promise<any>;
 }
 
+/** Schedules the release of a settled corpus; the returned handle does not hold the process open. */
+export type UniverseTimer = (fn: () => void, ms: number) => void;
+const unrefTimer: UniverseTimer = (fn, ms) => {
+  setTimeout(fn, ms).unref?.();
+};
+
 export class UniversePanel {
   private readonly machinesCache = new Map<string, MachinesEntry>();
 
@@ -444,7 +455,24 @@ export class UniversePanel {
     private readonly now: () => string = () => new Date().toISOString(),
     private readonly machinesTtlMs: number = UNIVERSE_MACHINES_TTL_MS,
     private readonly clock: () => number = () => Date.now(),
+    private readonly setTimer: UniverseTimer = unrefTimer,
   ) {}
+
+  /** Cached corpora, in flight or settled (for tests). */
+  get machinesCacheSize(): number {
+    return this.machinesCache.size;
+  }
+
+  private expired(entry: MachinesEntry): boolean {
+    return entry.at !== null && this.clock() - entry.at >= this.machinesTtlMs;
+  }
+
+  /** Release every settled corpus past its TTL; in-flight reads stay shared. */
+  private sweepMachines(): void {
+    for (const [url, entry] of this.machinesCache) {
+      if (this.expired(entry)) this.machinesCache.delete(url);
+    }
+  }
 
   /** The machine set changed: the next read refetches every engine's corpus. */
   invalidateMachines(): void {
@@ -454,12 +482,18 @@ export class UniversePanel {
   /** One engine's GET /api/machines, shared by concurrent callers and reused for machinesTtlMs. */
   private fetchMachines(reBase: string): Promise<any> {
     const url = `${reBase}/api/machines`;
+    this.sweepMachines();
     const hit = this.machinesCache.get(url);
-    if (hit && (hit.at === null || this.clock() - hit.at < this.machinesTtlMs)) return hit.promise;
+    if (hit) return hit.promise;
     const entry: MachinesEntry = { at: null, promise: Promise.resolve(null) };
     entry.promise = fetchJson(this.http, url, 'RE machines', UNIVERSE_MACHINES_TIMEOUT_MS).then(
       (data) => {
-        if (this.machinesCache.get(url) === entry) entry.at = this.clock();
+        if (this.machinesCache.get(url) === entry) {
+          entry.at = this.clock();
+          this.setTimer(() => {
+            if (this.machinesCache.get(url) === entry) this.machinesCache.delete(url);
+          }, this.machinesTtlMs);
+        }
         return data;
       },
       (err) => {

@@ -353,6 +353,45 @@ describe('UniversePanel corpus reads are shared (#393 live run, 2027-01-01)', ()
     expect(seen.find(([u]) => u === '/api/engine/active')?.[1]).toBeUndefined();
   });
 
+  it('releases retired endpoints: registry replacements never accumulate corpora (Codex review of #502)', async () => {
+    // Codex's regression: the one cpp-1 endpoint replaced eight times, the clock
+    // advanced past the TTL each time, machines('cpp-1') after each update.
+    let now = 1_000;
+    let registry = [{ ...REGISTRY[0] }];
+    const client: UniverseHttp = {
+      get: async (url) => (url.endsWith('/api/machines') ? corpus : { status: 200, data: {} }),
+    };
+    const timers: Array<() => void> = [];
+    const panel = new UniversePanel(client, () => registry, undefined, 5_000, () => now, (fn) => { timers.push(fn); });
+    for (let i = 0; i < 8; i++) {
+      registry = [{ ...REGISTRY[0], re_url: `https://cpp-1.re.invalid:${6000 + i}` }];
+      expect((await panel.machines('cpp-1')).machineCount).toBe(1);
+      expect(panel.machinesCacheSize).toBe(1);
+      now += 6_000;
+    }
+    // And an idle panel drops the last one when its timer fires.
+    timers.forEach((fn) => fn());
+    expect(panel.machinesCacheSize).toBe(0);
+  });
+
+  it('the TTL timer leaves a newer entry for the same endpoint alone', async () => {
+    let now = 1_000;
+    const timers: Array<() => void> = [];
+    const { client, pending } = deferredHttp();
+    const panel = new UniversePanel(client, () => one, undefined, 5_000, () => now, (fn) => { timers.push(fn); });
+    const first = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    pending[0].resolve(corpus);
+    await first;
+    panel.invalidateMachines();
+    const second = panel.machines('cpp-1');
+    await new Promise((r) => setTimeout(r, 0));
+    timers[0](); // the first entry's timer, firing while the second is in flight
+    expect(panel.machinesCacheSize).toBe(1);
+    pending[1].resolve(corpus);
+    await second;
+  });
+
   it('invalidateMachines drops the reused corpus, as a machine-set change must', async () => {
     const { client, calls, pending } = deferredHttp();
     const panel = new UniversePanel(client, () => one);
