@@ -82,6 +82,16 @@ export default defineConfig({
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
     },
+    // Ladybird, the fourth browser engine. Playwright cannot drive it, so its
+    // specs (e2e/ladybird/*.ladybird.ts) use the `lb` fixture, a W3C WebDriver
+    // session on the ladybird-driver the browser ships (e2e/ladybird/driver.ts).
+    // The default testMatch (*.spec.ts) keeps them out of the three projects
+    // above, and this testMatch keeps the Playwright specs out of this one.
+    // Without ladybird-driver on the host they are skipped, with the reason.
+    {
+      name: 'ladybird',
+      testMatch: /ladybird\/.*\.ladybird\.ts$/,
+    },
   ],
 
   webServer: {
