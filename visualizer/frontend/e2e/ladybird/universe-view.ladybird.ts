@@ -16,6 +16,10 @@ interface RegistryInstance {
 }
 
 test.describe('Universe view (#393) in Ladybird', () => {
+  // The same 60 s budget as universe-view.spec.ts; the fixture adds its
+  // launch allowance on top.
+  test.describe.configure({ timeout: 60_000 });
+
   test('UI renders all engine cards with hidden-by-default domain tree, comparison sections, and localAI panel', async ({ lb, request }) => {
     const regRes = await request.get(registryUrl());
     expect(regRes.ok()).toBeTruthy();
