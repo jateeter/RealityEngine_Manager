@@ -27,15 +27,19 @@ export const test = base.extend<{ lb: LadybirdSession }>({
     try {
       await use(session);
     } finally {
-      if (testInfo.status !== testInfo.expectedStatus) {
-        const shot = testInfo.outputPath('ladybird-failed.png');
-        await session.screenshot(shot).then(
-          () => testInfo.attachments.push({ name: 'screenshot', path: shot, contentType: 'image/png' }),
-          () => undefined,
-        );
-        await testInfo.attach('ladybird-driver.log', { body: session.log(), contentType: 'text/plain' });
+      try {
+        if (testInfo.status !== testInfo.expectedStatus) {
+          // Bounded like every command, so a stuck driver cannot keep close() from running.
+          const shot = testInfo.outputPath('ladybird-failed.png');
+          await session.screenshot(shot).then(
+            () => testInfo.attachments.push({ name: 'screenshot', path: shot, contentType: 'image/png' }),
+            () => undefined,
+          );
+          await testInfo.attach('ladybird-driver.log', { body: session.log(), contentType: 'text/plain' });
+        }
+      } finally {
+        await session.close();
       }
-      await session.close();
     }
   },
 });

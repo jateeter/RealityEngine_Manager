@@ -65,6 +65,28 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Every WebDriver command has a deadline, so a driver that accepts a
+ * connection and never answers cannot hang a poll past its own deadline or
+ * keep teardown from killing the process (Codex review of #503).
+ */
+export const COMMAND_TIMEOUT_MS = 30_000;
+/** Teardown's budget: DELETE /session, then TERM and the wait for exit, then KILL. */
+export const TEARDOWN_TIMEOUT_MS = 5_000;
+const READY_TIMEOUT_MS = 15_000;
+
+/** Stop the driver (TERM, then KILL if it outlives the budget) and wait for it to exit. */
+async function terminate(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return;
+  const exited = new Promise<void>((r) => proc.once('exit', () => r()));
+  proc.kill('SIGTERM');
+  const inTime = await Promise.race([exited.then(() => true), sleep(TEARDOWN_TIMEOUT_MS).then(() => false)]);
+  if (!inTime) {
+    proc.kill('SIGKILL');
+    await Promise.race([exited, sleep(TEARDOWN_TIMEOUT_MS)]);
+  }
+}
+
 export class WebDriverError extends Error {
   constructor(readonly status: number, readonly error: string, message: string) {
     super(message);
@@ -95,39 +117,73 @@ export class LadybirdSession {
     readonly log: () => string,
   ) {}
 
-  static async start(driverPath: string): Promise<LadybirdSession> {
+  /**
+   * Launch a private driver and open a session. Until the session is returned
+   * this owns the process and the profile: any failure (spawn error, exit,
+   * no "Listening on", a refused or malformed session) stops the process,
+   * waits for it and removes the profile before the error propagates, because
+   * the fixture's finally never sees a session that was not returned.
+   */
+  static async start(driverPath: string, readyTimeoutMs = READY_TIMEOUT_MS): Promise<LadybirdSession> {
+    const ca = ladybirdTrustedCa(); // may throw: nothing allocated yet
     const port = await freePort();
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 're-ladybird-'));
-    const args = ['--headless', '--listen-address', '127.0.0.1', '--port', String(port),
-      '--profile-path', profileDir];
-    const ca = ladybirdTrustedCa();
-    if (ca) args.push('--certificate', ca);
-    const proc = spawn(driverPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let proc: ChildProcess | undefined;
     let output = '';
-    proc.stdout?.on('data', (d) => { output += d; });
-    proc.stderr?.on('data', (d) => { output += d; });
-    const base = `http://127.0.0.1:${port}`;
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      if (proc.exitCode !== null) throw new Error(`ladybird-driver exited ${proc.exitCode}: ${output.slice(-500)}`);
-      if (/Listening on/.test(output)) break;
-      if (Date.now() > deadline) { proc.kill(); throw new Error(`ladybird-driver did not listen: ${output.slice(-500)}`); }
-      await sleep(100);
+    try {
+      const args = ['--headless', '--listen-address', '127.0.0.1', '--port', String(port),
+        '--profile-path', profileDir];
+      if (ca) args.push('--certificate', ca);
+      proc = spawn(driverPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let spawnError: Error | null = null;
+      proc.once('error', (err) => { spawnError = err; });
+      proc.stdout?.on('data', (d) => { output += d; });
+      proc.stderr?.on('data', (d) => { output += d; });
+      const base = `http://127.0.0.1:${port}`;
+      const deadline = Date.now() + readyTimeoutMs;
+      for (;;) {
+        if (spawnError) throw new Error(`ladybird-driver did not start: ${(spawnError as Error).message}`);
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+          throw new Error(`ladybird-driver exited ${proc.exitCode ?? proc.signalCode}: ${output.slice(-500)}`);
+        }
+        if (/Listening on/.test(output)) break;
+        if (Date.now() > deadline) throw new Error(`ladybird-driver did not listen: ${output.slice(-500)}`);
+        await sleep(100);
+      }
+      const created = await LadybirdSession.call(base, 'POST', '/session', { capabilities: {} }) as {
+        sessionId?: unknown; capabilities?: { browserVersion?: string };
+      } | null;
+      if (!created || typeof created.sessionId !== 'string' || !created.sessionId) {
+        throw new Error(`ladybird-driver returned no session id: ${JSON.stringify(created)?.slice(0, 200)}`);
+      }
+      const running = proc;
+      return new LadybirdSession(base, created.sessionId, running, profileDir,
+        created.capabilities?.browserVersion ?? 'unknown', () => output);
+    } catch (err) {
+      if (proc) await terminate(proc);
+      fs.rmSync(profileDir, { recursive: true, force: true });
+      throw err;
     }
-    const created = await LadybirdSession.call(base, 'POST', '/session', { capabilities: {} }) as {
-      sessionId: string; capabilities?: { browserVersion?: string };
-    };
-    return new LadybirdSession(base, created.sessionId, proc, profileDir,
-      created.capabilities?.browserVersion ?? 'unknown', () => output);
   }
 
-  private static async call(base: string, method: string, route: string, body?: unknown): Promise<unknown> {
-    const res = await fetch(base + route, {
-      method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const json = await res.json() as { value: unknown };
+  private static async call(
+    base: string, method: string, route: string, body?: unknown, timeoutMs = COMMAND_TIMEOUT_MS,
+  ): Promise<unknown> {
+    let res: Response;
+    let json: { value: unknown };
+    try {
+      res = await fetch(base + route, {
+        method,
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      json = await res.json() as { value: unknown };
+    } catch (err) {
+      const e = err as Error;
+      if (e.name === 'TimeoutError') throw new Error(`${method} ${route}: no answer from ladybird-driver in ${timeoutMs} ms`);
+      throw new Error(`${method} ${route}: ${e.message}`);
+    }
     if (!res.ok) {
       const v = (json.value ?? {}) as { error?: string; message?: string };
       throw new WebDriverError(res.status, v.error ?? 'unknown error',
@@ -136,8 +192,13 @@ export class LadybirdSession {
     return json.value;
   }
 
-  private cmd(method: string, route: string, body?: unknown): Promise<unknown> {
-    return LadybirdSession.call(this.base, method, `/session/${this.sessionId}${route}`, body);
+  private cmd(method: string, route: string, body?: unknown, timeoutMs = COMMAND_TIMEOUT_MS): Promise<unknown> {
+    return LadybirdSession.call(this.base, method, `/session/${this.sessionId}${route}`, body, timeoutMs);
+  }
+
+  /** What is left of a poll's deadline, as one command's budget (at least 1 s). */
+  private static budget(deadline: number): number {
+    return Math.min(COMMAND_TIMEOUT_MS, Math.max(1_000, deadline - Date.now()));
   }
 
   async goto(url: string): Promise<void> {
@@ -153,11 +214,11 @@ export class LadybirdSession {
   }
 
   /** Elements matching [data-testid=...] under `scope` (the document when omitted). */
-  async findAll(testId: string, scope?: LadybirdElement): Promise<LadybirdElement[]> {
+  async findAll(testId: string, scope?: LadybirdElement, timeoutMs = COMMAND_TIMEOUT_MS): Promise<LadybirdElement[]> {
     const selector = { using: 'css selector', value: `[data-testid="${testId}"]` };
     const refs = await (scope
-      ? this.cmd('POST', `/element/${scope.id}/elements`, selector)
-      : this.cmd('POST', '/elements', selector)) as Array<Record<string, string>>;
+      ? this.cmd('POST', `/element/${scope.id}/elements`, selector, timeoutMs)
+      : this.cmd('POST', '/elements', selector, timeoutMs)) as Array<Record<string, string>>;
     return refs.map((r) => this.element(r[ELEMENT_KEY]));
   }
 
@@ -165,7 +226,7 @@ export class LadybirdSession {
   async find(testId: string, timeoutMs = 20_000, scope?: LadybirdElement): Promise<LadybirdElement> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const found = await this.findAll(testId, scope);
+      const found = await this.findAll(testId, scope, LadybirdSession.budget(deadline));
       if (found.length) return found[0];
       if (Date.now() > deadline) {
         throw new Error(`Ladybird: no element [data-testid="${testId}"] after ${timeoutMs} ms`);
@@ -185,7 +246,7 @@ export class LadybirdSession {
   }
 
   async screenshot(file: string): Promise<void> {
-    const b64 = await this.cmd('GET', '/screenshot') as string;
+    const b64 = await this.cmd('GET', '/screenshot', undefined, 10_000) as string;
     fs.writeFileSync(file, Buffer.from(b64, 'base64'));
   }
 
@@ -215,9 +276,13 @@ export class LadybirdSession {
     };
   }
 
+  /** End the session if the driver answers in time; the process and profile go regardless. */
   async close(): Promise<void> {
-    await this.cmd('DELETE', '').catch(() => undefined);
-    this.proc.kill();
-    fs.rmSync(this.profileDir, { recursive: true, force: true });
+    try {
+      await this.cmd('DELETE', '', undefined, TEARDOWN_TIMEOUT_MS).catch(() => undefined);
+    } finally {
+      await terminate(this.proc);
+      fs.rmSync(this.profileDir, { recursive: true, force: true });
+    }
   }
 }
