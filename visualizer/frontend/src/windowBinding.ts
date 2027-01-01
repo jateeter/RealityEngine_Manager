@@ -20,11 +20,21 @@ export function writeWindowInstance(id: string | null): void {
 }
 export function instanceHeaders(id = readWindowInstance()): Record<string, string> { return id ? { [BINDING_HEADER]: id } : {}; }
 // Cross-instance reads: answered for every engine, so a binding switch never supersedes them.
-// Keep in step with the backend's binding bypass (universe routes, Manager#500).
-const universeRequest = (url: string) =>
-  /\/api\/engines(?:\?|$)/.test(url)
-  || /\/api\/engine\/[^/]+\/(health|clock)(?:\?|$)/.test(url)
-  || /\/api\/universe(?:[/?]|$)/.test(url);
+// Keep in step with the backend's binding bypass (universe routes, Manager#500), which
+// classifies req.path: match the request's own pathname, never its query or fragment.
+const UNIVERSE_PATHS = [
+  /^\/api\/engines$/,
+  /^\/api\/engine\/[^/]+\/(?:health|clock)$/,
+  /^\/api\/universe(?:\/.*)?$/,
+];
+function requestPath(input: string | URL | Request): string | null {
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  try { return new URL(raw, window.location.href).pathname; } catch { return null; }
+}
+export function universeRequest(input: string | URL | Request): boolean {
+  const path = requestPath(input);
+  return path !== null && UNIVERSE_PATHS.some(re => re.test(path));
+}
 export function createBoundHttp(config: AxiosRequestConfig = {}) {
   const client = axios.create(config);
   client.interceptors.request.use(request => {
@@ -34,7 +44,7 @@ export function createBoundHttp(config: AxiosRequestConfig = {}) {
   });
   client.interceptors.response.use(response => {
     const id = response.config.headers.get(BINDING_HEADER) ?? null;
-    if (!universeRequest(response.config.url ?? '') && id !== readWindowInstance()) throw new CanceledError('Superseded instance response');
+    if (!universeRequest(client.getUri(response.config)) && id !== readWindowInstance()) throw new CanceledError('Superseded instance response');
     return response;
   });
   return client;
@@ -43,7 +53,7 @@ export async function boundFetch(input: RequestInfo | URL, init: RequestInit = {
   const id = readWindowInstance(); const headers = new Headers(init.headers);
   if (id) headers.set(BINDING_HEADER, id);
   const response = await fetch(input, { ...init, headers });
-  if (!universeRequest(String(input)) && id !== readWindowInstance()) throw new DOMException('Superseded instance response', 'AbortError');
+  if (!universeRequest(input) && id !== readWindowInstance()) throw new DOMException('Superseded instance response', 'AbortError');
   return response;
 }
 export function boundSocketUrl(): string {
