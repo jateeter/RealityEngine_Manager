@@ -408,12 +408,60 @@ function countCategories(machines: readonly UniverseMachineEntry[]): Record<stri
   return out;
 }
 
+/**
+ * How long one engine's GET /api/machines is reused. The response is the whole
+ * loaded corpus (24 MB per engine at 1605 machines), and the overview, every
+ * compared card and every expanded tree read it. Fetched once per caller, a
+ * single Universe view refresh pulled 5 x 24 MB several times over and parsed
+ * it all on the backend's one thread, so the small reads queued behind it
+ * (RE clock: 10 ms direct, >10 s through Manager) and timed out. Concurrent
+ * callers now share one in-flight fetch, and its result is reused for this
+ * long. A machine-set change drops it (invalidateMachines), as it drops
+ * Manager's other machine caches.
+ */
+export const UNIVERSE_MACHINES_TTL_MS = 5_000;
+
+interface MachinesEntry {
+  at: number | null; // null while in flight
+  promise: Promise<any>;
+}
+
 export class UniversePanel {
+  private readonly machinesCache = new Map<string, MachinesEntry>();
+
   constructor(
     private readonly http: UniverseHttp,
     private readonly instances: () => readonly UniverseRegistryInstance[],
     private readonly now: () => string = () => new Date().toISOString(),
+    private readonly machinesTtlMs: number = UNIVERSE_MACHINES_TTL_MS,
+    private readonly clock: () => number = () => Date.now(),
   ) {}
+
+  /** The machine set changed: the next read refetches every engine's corpus. */
+  invalidateMachines(): void {
+    this.machinesCache.clear();
+  }
+
+  /** One engine's GET /api/machines, shared by concurrent callers and reused for machinesTtlMs. */
+  private fetchMachines(reBase: string): Promise<any> {
+    const url = `${reBase}/api/machines`;
+    const hit = this.machinesCache.get(url);
+    if (hit && (hit.at === null || this.clock() - hit.at < this.machinesTtlMs)) return hit.promise;
+    const entry: MachinesEntry = { at: null, promise: Promise.resolve(null) };
+    entry.promise = fetchJson(this.http, url, 'RE machines').then(
+      (data) => {
+        if (this.machinesCache.get(url) === entry) entry.at = this.clock();
+        return data;
+      },
+      (err) => {
+        // A failure is not reused: the next caller tries again.
+        if (this.machinesCache.get(url) === entry) this.machinesCache.delete(url);
+        throw err;
+      },
+    );
+    this.machinesCache.set(url, entry);
+    return entry.promise;
+  }
 
   private requireRunningInstance(id: string): UniverseRegistryInstance {
     if (!isValidInstanceId(id)) {
@@ -478,7 +526,7 @@ export class UniversePanel {
 
     const [clockRes, machinesRes, activeRes, peStateRes] = await Promise.allSettled([
       fetchJson(this.http, `${reBase}/api/engine/clock`, 'RE clock'),
-      fetchJson(this.http, `${reBase}/api/machines`, 'RE machines'),
+      this.fetchMachines(reBase),
       fetchJson(this.http, `${reBase}/api/engine/active`, 'RE active'),
       fetchJson(this.http, `${peBase}/api/state`, 'PE state'),
     ]);
@@ -537,7 +585,7 @@ export class UniversePanel {
 
     const [clockRes, machinesRes, activeRes] = await Promise.allSettled([
       fetchJson(this.http, `${reBase}/api/engine/clock`, 'RE clock'),
-      fetchJson(this.http, `${reBase}/api/machines`, 'RE machines'),
+      this.fetchMachines(reBase),
       fetchJson(this.http, `${reBase}/api/engine/active`, 'RE active'),
     ]);
 

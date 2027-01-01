@@ -193,26 +193,46 @@ export const UniverseView: React.FC = () => {
   const [machinesByEngine, setMachinesByEngine] = useState<Record<string, UniverseMachinesResponse>>({});
   const [perceptionByEngine, setPerceptionByEngine] = useState<Record<string, UniversePerceptionResponse>>({});
   const initializedSelectionRef = useRef(false);
+  // Loads in flight, by kind and engine. The effect below re-runs on every
+  // response that lands, and an engine whose detail had not arrived yet was
+  // requested again each time: one refresh of two compared engines fanned out
+  // into many concurrent 24 MB corpus reads, and the backend's small reads
+  // queued behind them past their 10 s timeout. One load per engine and kind
+  // at a time.
+  const inFlightRef = useRef(new Set<string>());
 
   const loadInstanceDetail = useCallback(async (id: string) => {
-    const [mRes, pRes] = await Promise.allSettled([
-      universeApi.machines(id),
-      universeApi.perception(id),
-    ]);
-    if (mRes.status === 'fulfilled') {
-      setMachinesByEngine((prev) => ({ ...prev, [id]: mRes.value }));
-    }
-    if (pRes.status === 'fulfilled') {
-      setPerceptionByEngine((prev) => ({ ...prev, [id]: pRes.value }));
+    const key = `detail:${id}`;
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    try {
+      const [mRes, pRes] = await Promise.allSettled([
+        universeApi.machines(id),
+        universeApi.perception(id),
+      ]);
+      if (mRes.status === 'fulfilled') {
+        setMachinesByEngine((prev) => ({ ...prev, [id]: mRes.value }));
+      }
+      if (pRes.status === 'fulfilled') {
+        setPerceptionByEngine((prev) => ({ ...prev, [id]: pRes.value }));
+      }
+    } finally {
+      inFlightRef.current.delete(key);
     }
   }, []);
 
   const loadMachinesOnly = useCallback(async (id: string) => {
+    const key = `machines:${id}`;
+    // A detail load already fetches this engine's machines.
+    if (inFlightRef.current.has(key) || inFlightRef.current.has(`detail:${id}`)) return;
+    inFlightRef.current.add(key);
     try {
       const m = await universeApi.machines(id);
       setMachinesByEngine((prev) => ({ ...prev, [id]: m }));
     } catch {
       // handled per-card via overview errors
+    } finally {
+      inFlightRef.current.delete(key);
     }
   }, []);
 
