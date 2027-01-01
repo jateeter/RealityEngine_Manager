@@ -13,6 +13,7 @@ import { boundFetch } from '../windowBinding';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useCallback, useState } from 'react';
 import ReactDOM from 'react-dom';
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
+import { createIdleRenderPause, type IdleRenderPause } from './graph3dIdle';
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { useVisualizerStore, currentMachineSelection } from '../store';
@@ -293,6 +294,9 @@ function domainColorHex(domain: DomainId): string {
   return DOMAINS[domain].color;
 }
 
+/** Input on the canvas that must render (#504): hover, orbit, zoom, drag. */
+const IDLE_WAKE_EVENTS = ['pointerdown', 'pointermove', 'wheel'] as const;
+
 // Parse rgba fill string to hex + alpha
 function parseDomainFill(domain: DomainId): { color: string; alpha: number } {
   const fill = DOMAINS[domain].fill;
@@ -472,6 +476,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
   const mousePosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const graphRef = useRef<ForceGraph3DInstance | null>(null);
   const hullMeshesRef = useRef<THREE.Mesh[]>([]);
+  // Pauses the render loop while the scene is idle (#504); woken by every change below.
+  const idleRef = useRef<IdleRenderPause | null>(null);
   const [graphData, setGraphData] = useState<MachineGraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const currentStepRef = useRef<SimulationStep | null>(null);
@@ -578,6 +584,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     if (!graph) return;
     // Force a visual refresh - 3d-force-graph will re-call nodeColor
     graph.nodeColor(graph.nodeColor());
+    idleRef.current?.wake();
   }, []);
 
   // ── Build and mount the 3D graph ──────────────────────────────────────────
@@ -609,6 +616,7 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     const fit = () => {
       const { clientWidth: w, clientHeight: h } = container;
       if (w > 0 && h > 0) graph.width(w).height(h);
+      idleRef.current?.wake();
     };
     fit();
     // The graph instance rides on its container, as d3 hangs `__data__` on a
@@ -666,6 +674,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     // Rebuild bubbles for the new selection — simpler than toggling visibility
     // since buildDomainHulls now skips non-selected domains entirely.
     buildDomainHulls(graph, allNodesRef.current);
+    // The layout only advances while the loop runs.
+    idleRef.current?.wake();
   }, [selectedDomains, graphFilters, mode]);
 
   // ── Mount machines graph ────────────────────────────────────────────────────
@@ -915,8 +925,17 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     // Build hulls immediately (nodes start tight to their anchors)
     buildDomainHulls(graph, nodes);
 
+    // Render only while something changes (#504): the layout's ticks keep
+    // the loop awake, and it pauses IDLE_RENDER_MS after the layout stops.
+    const idle = createIdleRenderPause(graph);
+    idleRef.current = idle;
+    graph.onEngineTick(() => idle.engineTicked());
+
     // Rebuild when the simulation converges — most accurate result
-    graph.onEngineStop(() => buildDomainHulls(graph, nodes));
+    graph.onEngineStop(() => {
+      buildDomainHulls(graph, nodes);
+      idle.engineStopped();
+    });
 
     // Also refresh during simulation so membranes track the settling layout
     const hullInterval = setInterval(() => buildDomainHulls(graph, nodes), 1000);
@@ -1105,8 +1124,14 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
     canvas.addEventListener('pointerup',   onPointerUp,   { capture: true });
     canvas.addEventListener('pointercancel', onPointerUp, { capture: true });
     canvas.addEventListener('pointerleave', onPointerLeave);
+    // Hover picking and the orbit controls run inside the render loop.
+    const wakeOnInput = () => idle.wake();
+    for (const type of IDLE_WAKE_EVENTS) canvas.addEventListener(type, wakeOnInput, { passive: true });
 
     return () => {
+      for (const type of IDLE_WAKE_EVENTS) canvas.removeEventListener(type, wakeOnInput);
+      idle.dispose();
+      if (idleRef.current === idle) idleRef.current = null;
       clearInterval(hullInterval);
       clearTimeout(stopHullUpdate);
       canvas.removeEventListener('pointerdown',   onPointerDown, { capture: true });
@@ -1180,7 +1205,17 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
 
     graphRef.current = graph;
 
+    const idle = createIdleRenderPause(graph);
+    idleRef.current = idle;
+    graph.onEngineTick(() => idle.engineTicked()).onEngineStop(() => idle.engineStopped());
+    const canvas = graph.renderer().domElement;
+    const wakeOnInput = () => idle.wake();
+    for (const type of IDLE_WAKE_EVENTS) canvas.addEventListener(type, wakeOnInput, { passive: true });
+
     return () => {
+      for (const type of IDLE_WAKE_EVENTS) canvas.removeEventListener(type, wakeOnInput);
+      idle.dispose();
+      if (idleRef.current === idle) idleRef.current = null;
       graph._destructor();
       graphRef.current = null;
     };
@@ -1189,6 +1224,8 @@ export const Graph3DView: React.FC<Graph3DViewProps> = ({
   // ── Build domain membrane meshes ─────────────────────────────────────────
   function buildDomainHulls(graph: ForceGraph3DInstance, nodes: MachineNode3D[]) {
     const scene = graph.scene();
+    // New membranes must be drawn (#504).
+    idleRef.current?.wake();
 
     hullMeshesRef.current.forEach(mesh => {
       scene.remove(mesh);
